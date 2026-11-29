@@ -357,6 +357,7 @@ class RepositoryContractTests(unittest.TestCase):
     def test_daily_voltage_and_power_minima_ignore_invalid_restored_values(self):
         firmware = (ROOT / "esphome/grid-monitor.yaml").read_text(encoding="utf-8")
         card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
+        self.assertIn("x < 80.0f || x > 300.0f", firmware)
         self.assertIn("id(g_v_min) <= 150.0f || id(g_v_min) > 300.0f", firmware)
         self.assertIn("v > 150.0f && v <= 300.0f", firmware)
         self.assertIn("id(g_p_min) <= 0.0f || id(g_p_min) > 30000.0f", firmware)

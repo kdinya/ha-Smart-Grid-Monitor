@@ -99,6 +99,8 @@
   const SETTING_ENTITY_KEYS = new Set(['sag_threshold', 'swell_threshold', 'nominal_voltage', 'tariff_day', 'tariff_night']);
   const TIMESTAMP_ENTITY_KEYS = new Set(['voltage', 'power', 'current', 'uptime']);
   const HEARTBEAT_TIMEOUT_MS = 15000;
+  // A voltage sample older than this, followed by an unavailable state, belongs to a device that had already lost power.
+  const VOLTAGE_STALE_MS = 30000;
   const MAX_PLAUSIBLE_POWER_W = 30000;
   const LIVE_MEASUREMENT_KEYS = new Set([
     'voltage', 'current', 'power', 'frequency', 'power_factor', 'apparent_power',
@@ -5289,16 +5291,26 @@
       const series = Array.isArray(response?.[0]) ? response[0] : [];
       const [minValid, maxValid] = CHART_METRICS[metricKey].plausible;
       const statsStart = Number.isFinite(this._statsStart) ? this._statsStart : null;
-      const parsed = series.map((item) => {
+      const parsed = series.flatMap((item, index) => {
         const value = Number(item.state);
         const plausible = Number.isFinite(value) && value >= minValid && value <= maxValid;
         const time = new Date(item.last_changed || item.last_updated);
         // No PZEM data (unavailable/unknown or below the mains threshold) means there was no voltage: draw 0, not a bridge.
-        if (metricKey === 'voltage' && !plausible && !(Number.isFinite(value) && value > maxValid)) return { time, value: 0, outage: true };
+        if (metricKey === 'voltage' && !plausible && !(Number.isFinite(value) && value > maxValid)) return [{ time, value: 0, outage: true }];
+        if (metricKey === 'voltage' && plausible) {
+          // The last sample of a dead device stays in Home Assistant until the connection times out. When the entity then turns
+          // unavailable, the sample stops counting after the stale limit instead of being drawn as a live voltage for minutes.
+          const following = series[index + 1];
+          const followingTime = following ? new Date(following.last_changed || following.last_updated).getTime() : NaN;
+          const staleEnd = time.getTime() + VOLTAGE_STALE_MS;
+          if (following && !Number.isFinite(Number(following.state)) && followingTime > staleEnd) {
+            return [{ time, value }, { time: new Date(staleEnd), value: 0, outage: true }];
+          }
+        }
         // Power without a reading (PZEM or ESP offline) drops to 0 with sharp steps, never a curve bridged across the outage.
         // Numeric but implausible samples (negative or above the limit) stay empty so they cannot distort the scale.
-        if (metricKey === 'power' && !Number.isFinite(value)) return { time, value: 0, outage: true };
-        return { time, value: plausible ? value : null };
+        if (metricKey === 'power' && !Number.isFinite(value)) return [{ time, value: 0, outage: true }];
+        return [{ time, value: plausible ? value : null }];
       })
         .filter((item) => Number.isFinite(item.time.getTime()))
         .sort((a, b) => a.time - b.time);

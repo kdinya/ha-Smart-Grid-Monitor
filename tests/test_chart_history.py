@@ -3027,3 +3027,49 @@ assert.equal(Math.round(card._num('cost_today') * 100) / 100, 8.64);
 """
         result = subprocess.run(["node", "-e", script, str(ROOT / "grid-monitor-card.js")], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_voltage_sample_of_a_dead_device_is_not_held_until_the_connection_times_out(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const registry = new Map();
+const context = {
+  window: { customCards: [] },
+  HTMLElement: class HTMLElement {},
+  customElements: { define: (name, value) => registry.set(name, value) },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const Card = registry.get('grid-monitor-card');
+const card = Object.create(Card.prototype);
+card._statsStart = null;
+const at = (seconds) => new Date(Date.UTC(2026, 10, 29, 10, 0, seconds)).toISOString();
+// 230 V, a decaying 74 V, then 100 s of nothing until Home Assistant marks the entity unavailable.
+const stale = card._parseHistoryResponse([[
+  { state: '230.1', last_changed: at(0) },
+  { state: '74.0', last_changed: at(10) },
+  { state: 'unavailable', last_changed: at(110) },
+  { state: '229.8', last_changed: at(200) },
+]], 'voltage');
+assert.deepEqual(stale.map((p) => [p.time.toISOString(), p.value, Boolean(p.outage)]), [
+  [at(0), 230.1, false],
+  [at(10), 74, false],
+  [at(40), 0, true],
+  [at(110), 0, true],
+  [at(200), 229.8, false],
+]);
+// A sample that is replaced or goes unavailable soon after stays untouched.
+const fresh = card._parseHistoryResponse([[
+  { state: '230.1', last_changed: at(0) },
+  { state: 'unavailable', last_changed: at(20) },
+]], 'voltage');
+assert.equal(fresh.length, 2);
+// Only voltage is cut: power keeps its recorded steps.
+const power = card._parseHistoryResponse([[
+  { state: '0', last_changed: at(0) },
+  { state: 'unavailable', last_changed: at(300) },
+]], 'power');
+assert.equal(power.length, 2);
+"""
+        result = subprocess.run(["node", "-e", script, str(ROOT / "grid-monitor-card.js")], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
