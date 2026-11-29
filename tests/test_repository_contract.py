@@ -140,7 +140,9 @@ class RepositoryContractTests(unittest.TestCase):
     def test_energy_tab_has_one_history_chart_with_energy_cost_toggle(self):
         card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
         params_chart = card.split("    _chart() {", 1)[1].split("    _readStatsStart()", 1)[0]
-        self.assertIn("['power', 'voltage'].map", params_chart)
+        self.assertIn("['voltage', 'power', 'frequency'].map", params_chart)
+        self.assertIn("this._chartMetric = 'voltage';", card)
+        self.assertIn("frequency: { digits: 2, plausible: [40, 70]", card)
         self.assertNotIn("energy_total", params_chart)
         self.assertNotIn("cost_total", params_chart)
         energy = card.split("    _energy() {", 1)[1].split("    _energyChartControlsHtml()", 1)[0]
@@ -469,7 +471,7 @@ class RepositoryContractTests(unittest.TestCase):
             Loader=ESPHomeSafeLoader,
         )
         pzem = next(sensor for sensor in firmware["sensor"] if sensor.get("platform") == "pzemac")
-        self.assertEqual(pzem["update_interval"], "2s")
+        self.assertEqual(pzem["update_interval"], "1s")
         limits = {
             "voltage": "300.0f",
             "current": "100.0f",

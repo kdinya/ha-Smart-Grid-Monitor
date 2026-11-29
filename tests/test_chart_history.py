@@ -2592,6 +2592,75 @@ assert.match(html, /Min<\/span><b>80 W<\/b>/, html);
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
 
+    def test_frequency_chart_metric_scale_history_and_power_companion(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const registry = new Map();
+const context = {
+  window: { customCards: [] },
+  HTMLElement: class HTMLElement {},
+  customElements: { define: (name, value) => registry.set(name, value) },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const Card = registry.get('grid-monitor-card');
+const card = Object.create(Card.prototype);
+
+// Frequency axis fits the real samples around 50 Hz instead of starting at zero.
+const scale = card._chartScale([{ t: 0, v: 49.97 }, { t: 1, v: 50.03 }], 'frequency');
+assert.ok(scale.lo > 49 && scale.lo <= 49.9, `lo=${scale.lo}`);
+assert.ok(scale.max >= 50.1 && scale.max < 51, `max=${scale.max}`);
+assert.ok(scale.ticks.length >= 3 && scale.ticks.every((tick) => tick >= scale.lo && tick <= scale.max));
+const fallback = card._chartScale([], 'frequency');
+assert.deepEqual([fallback.lo, fallback.max], [49, 51]);
+
+// Frequency history keeps real samples and leaves gaps for unavailable states.
+card._statsStart = null;
+const parsed = card._parseHistoryResponse([[
+  { state: '49.98', last_changed: '2026-11-25T10:00:00Z' },
+  { state: 'unavailable', last_changed: '2026-11-25T10:01:00Z' },
+  { state: '50.04', last_changed: '2026-11-25T10:02:00Z' },
+]], 'frequency');
+assert.deepEqual(parsed.map((item) => item.value), [49.98, null, 50.04]);
+
+// With voltage selected, power history is loaded for the range summary and used in it.
+const requests = [];
+card._config = {};
+card._activeTab = 'params';
+card._isActive = () => true;
+card._hass = { callApi: async (_method, path) => { requests.push(path); return [[{ state: '1000', last_changed: '1970-01-01T00:00:00Z' }]]; } };
+card._entity = (key) => `sensor.${key}`;
+card._historyRange = 'hour';
+card._historyWindowToken = () => '';
+card._historyBounds = () => ({ start: 0, end: 3600e3 });
+card._refreshChart = () => {};
+card._chartMetric = 'voltage';
+card._powerHistory = [];
+card._powerHistoryKey = '';
+card._powerHistoryAt = 0;
+card._powerHistoryLoading = false;
+card._powerHistoryRequest = 0;
+card._ensurePowerHistory();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(requests.length, 1);
+assert.match(requests[0], /filter_entity_id=sensor\.power/);
+assert.equal(card._powerHistory.length, 1);
+card._voltageHistory = [];
+card._history = [];
+card._state = () => null;
+const params = card._calculateRangeParameters(0, 3600e3);
+assert.ok(Math.abs(params.total_energy_kwh - 1) < 1e-9, `energy=${params.total_energy_kwh}`);
+"""
+        result = subprocess.run(
+            ["node", "--input-type=commonjs", "-e", "(async () => {" + script + "})().catch((error) => { console.error(error); process.exit(1); });", str(ROOT / "grid-monitor-card.js")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
 
