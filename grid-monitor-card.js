@@ -294,6 +294,7 @@
   const CHART_METRICS = {
     power: { digits: 0, plausible: [0, MAX_PLAUSIBLE_POWER_W], unit: (lang) => (lang === 'uk' ? 'Вт' : 'W') },
     voltage: { digits: 1, plausible: [50, 400], unit: (lang) => (lang === 'uk' ? 'В' : 'V') },
+    frequency: { digits: 2, plausible: [40, 70], unit: (lang) => (lang === 'uk' ? 'Гц' : 'Hz') },
     energy_total: { digits: 3, plausible: [0, 1e7], unit: () => 'kWh' },
     cost_total: { digits: 2, plausible: [0, 1e9], unit: (lang, currency = 'UAH') => (currency === 'UAH' && lang === 'uk' ? 'грн' : currency) },
   };
@@ -1002,7 +1003,7 @@
       this._chartTouchScrubbing = null;
       this._chartPointerCandidate = null;
       this._supportCardOpen = false;
-      this._chartMetric = 'power';
+      this._chartMetric = 'voltage';
       this._history = [];
       this._historyKey = '';
       this._historyAt = 0;
@@ -1013,9 +1014,14 @@
       this._historyRequest = 0;
       this._voltageHistory = [];
       this._voltageHistoryKey = '';
+      this._powerHistoryKey = '';
       this._voltageHistoryAt = 0;
       this._voltageHistoryLoading = false;
       this._voltageHistoryRequest = 0;
+      this._powerHistory = [];
+      this._powerHistoryAt = 0;
+      this._powerHistoryLoading = false;
+      this._powerHistoryRequest = 0;
       this._stateSnapshot = null;
       this._renderedLanguage = null;
       this._pendingChangedKeys = new Set();
@@ -1966,7 +1972,7 @@
     _chart() {
       const labels = ['hour', 'day', 'week', 'month'];
       const buttons = labels.map((period) => `<button class="period-button ${this._historyRange === period ? 'active' : ''}" data-period="${period}" aria-pressed="${this._historyRange === period}">${this._escape(this._t(period))}</button>`).join('');
-      const metricButtons = ['power', 'voltage'].map((metric) => `<button class="period-button ${this._chartMetric === metric ? 'active' : ''}" data-metric="${metric}" aria-pressed="${this._chartMetric === metric}">${this._escape(this._t(metric))}</button>`).join('');
+      const metricButtons = ['voltage', 'power', 'frequency'].map((metric) => `<button class="period-button ${this._chartMetric === metric ? 'active' : ''}" data-metric="${metric}" aria-pressed="${this._chartMetric === metric}">${this._escape(this._t(metric))}</button>`).join('');
       const chartSvg = this._chartSvg();
       return `<section class="card chart-card detailed-chart"><div class="chart-head"><h2><span class="chart-icon">${this._svg('chart')}</span>${this._escape(this._t('chart_title'))}</h2><div class="periods chart-metric-periods" role="group" aria-label="${this._escape(this._t('chart_title'))}">${metricButtons}</div><div class="periods chart-range-periods" role="group" aria-label="${this._escape(this._t('hour'))}">${buttons}${this._chartDateRangeHtml()}</div></div><div class="chart-stats" data-role="chart-stats">${this._chartStatsHtml()}</div><div class="chart-plot" data-role="chart-plot">${chartSvg}${this._chartZoomActionsHtml()}</div>${this._chartScrubberHtml()}${this._chartReadingsHtml()}${this._chartRangeSummaryHtml()}</section>`;
     }
@@ -2243,10 +2249,14 @@
       this._historyLoading = false;
       this._voltageHistoryRequest += 1;
       this._voltageHistoryLoading = false;
+      this._powerHistoryRequest += 1;
+      this._powerHistoryLoading = false;
       this._historyKey = '';
       this._history = [];
       this._voltageHistoryKey = '';
       this._voltageHistory = [];
+      this._powerHistoryKey = '';
+      this._powerHistory = [];
       this._clearEnergyHistory();
       this._applyStatsExtremes();
       this._ensureStatsExtremes();
@@ -2370,10 +2380,14 @@
       this._historyLoading = false;
       this._voltageHistoryRequest += 1;
       this._voltageHistoryLoading = false;
+      this._powerHistoryRequest += 1;
+      this._powerHistoryLoading = false;
       this._historyKey = '';
       this._history = [];
       this._voltageHistoryKey = '';
       this._voltageHistory = [];
+      this._powerHistoryKey = '';
+      this._powerHistory = [];
       this._clearEnergyHistory();
       if (value !== null) {
         this._historyCustomRange = null;
@@ -3207,7 +3221,10 @@
       this._historyError = false;
       this._voltageHistoryRequest += 1;
       this._voltageHistoryLoading = false;
+      this._powerHistoryRequest += 1;
+      this._powerHistoryLoading = false;
       this._voltageHistoryKey = '';
+      this._powerHistoryKey = '';
       this._clearChartScrub();
       this._updateChartDateRangeControls();
       this._closeChartDateRangePopover();
@@ -3221,6 +3238,7 @@
         this._refreshChart();
         this._ensureHistory();
         this._ensureVoltageHistory();
+        this._ensurePowerHistory();
       }
       this._updateChartRangeSummary();
     }
@@ -3251,12 +3269,16 @@
       this._historyLoading = false;
       this._voltageHistoryRequest += 1;
       this._voltageHistoryLoading = false;
+      this._powerHistoryRequest += 1;
+      this._powerHistoryLoading = false;
       this._historyRange = period;
       this._historyCustomRange = null;
       this._historyKey = '';
       this._history = [];
       this._voltageHistoryKey = '';
       this._voltageHistory = [];
+      this._powerHistoryKey = '';
+      this._powerHistory = [];
       this.shadowRoot?.querySelectorAll?.('[data-period]')?.forEach?.((button) => {
         const active = button.dataset.period === this._historyRange;
         button.classList.toggle('active', active);
@@ -4067,6 +4089,7 @@
         else {
           this._ensureHistory();
           this._ensureVoltageHistory();
+          this._ensurePowerHistory();
         }
       }
     }
@@ -4116,6 +4139,8 @@
         this._historyLoading = false;
         this._voltageHistoryRequest += 1;
         this._voltageHistoryLoading = false;
+        this._powerHistoryRequest += 1;
+        this._powerHistoryLoading = false;
         this._historyCustomRange = { start, end };
         this._historyRange = 'custom';
         this._history = pan.buf.items;
@@ -4123,6 +4148,7 @@
         this._historyKey = '';
         this._historyAt = pan.buf.end;
         this._syncVoltageHistoryFromChart();
+        this._syncPowerHistoryFromChart();
       }
       this._resetChartZoomSelection();
       if (!pan.committed) {
@@ -4145,8 +4171,12 @@
       }
       this._voltageHistoryRequest += 1;
       this._voltageHistoryLoading = false;
+      this._powerHistoryRequest += 1;
+      this._powerHistoryLoading = false;
       this._voltageHistoryKey = '';
       if (!preserveHistory) this._voltageHistory = [];
+      this._powerHistoryKey = '';
+      if (!preserveHistory) this._powerHistory = [];
       if (deferChartRefresh) this._chartRefreshPending = true;
       else {
         this._refreshChart();
@@ -4213,6 +4243,18 @@
         const ticks = [];
         for (let tick = Math.ceil(lo / step) * step; tick <= hi; tick += step) ticks.push(tick);
         return { lo, max: hi, step, count: ticks.length - 1, ticks };
+      }
+      if (metricKey === 'frequency') {
+        // Mains frequency barely moves, so the axis fits the real samples (in 0.01 Hz units) instead of starting at zero.
+        const [lowest, highest] = CHART_METRICS.frequency.plausible;
+        const real = series.map((point) => point.v).filter((value) => Number.isFinite(value) && value >= lowest && value <= highest);
+        if (!real.length) return { lo: 49, max: 51, step: 0.5, count: 4, ticks: [49, 49.5, 50, 50.5, 51] };
+        const lo = Math.floor((Math.min(...real) * 100 - 5) / 10) * 10;
+        const hi = Math.max(Math.ceil((Math.max(...real) * 100 + 5) / 10) * 10, lo + 40);
+        const step = [5, 10, 20, 25, 50, 100, 200, 500, 1000].find((candidate) => (hi - lo) / candidate <= 5) || 1000;
+        const ticks = [];
+        for (let tick = Math.ceil(lo / step) * step; tick <= hi; tick += step) ticks.push(tick / 100);
+        return { lo: lo / 100, max: hi / 100, step: step / 100, count: ticks.length - 1, ticks };
       }
       return { lo: 0, ...this._niceScale(Math.max(...series.map((point) => point.v), 0)) };
     }
@@ -5051,6 +5093,8 @@
       if (key !== this._historyKey || Date.now() - this._historyAt >= 60000) this._loadHistory(key);
       if (metricKey === 'voltage') this._syncVoltageHistoryFromChart();
       else this._ensureVoltageHistory();
+      if (metricKey === 'power') this._syncPowerHistoryFromChart();
+      else this._ensurePowerHistory();
     }
 
     _energyHistoryBounds(range = this._energyHistoryRange, now = Date.now()) {
@@ -5305,6 +5349,7 @@
         this._historyKey = key;
         this._historyAt = Date.now();
         if (metricKey === 'voltage') this._syncVoltageHistoryFromChart();
+        if (metricKey === 'power') this._syncPowerHistoryFromChart();
       } catch (_error) {
         if (request === this._historyRequest) {
           if (!previousHistory?.length) this._history = [];
@@ -5312,6 +5357,7 @@
           this._historyKey = key;
           this._historyAt = Date.now();
           if (metricKey === 'voltage') this._syncVoltageHistoryFromChart();
+          if (metricKey === 'power') this._syncPowerHistoryFromChart();
         }
       } finally {
         if (request === this._historyRequest) {
@@ -5348,6 +5394,57 @@
       } finally {
         if (request === this._voltageHistoryRequest) {
           this._voltageHistoryLoading = false;
+          this._refreshChart();
+        }
+      }
+    }
+
+    _powerHistoryCacheKey() { return `${this._historyRange}${this._historyWindowToken()}:${this._entity('power')}`; }
+
+    _syncPowerHistoryFromChart() {
+      const chartKey = `${this._historyRange}${this._historyWindowToken()}:power:${this._entity('power')}`;
+      if (this._historyKey !== chartKey) return false;
+      this._powerHistory = this._history;
+      this._powerHistoryKey = this._powerHistoryCacheKey();
+      this._powerHistoryAt = this._historyAt;
+      return true;
+    }
+
+    _ensurePowerHistory() {
+      if (this._chartZoomDrag || this._chartPan || !this._hass || !this._config || this._activeTab !== 'params' || !this._isActive()) return;
+      if ((this._chartMetric || 'power') === 'power') { this._syncPowerHistoryFromChart(); return; }
+      const key = this._powerHistoryCacheKey();
+      if (key === this._powerHistoryKey && Date.now() - this._powerHistoryAt < 60000) return;
+      this._loadPowerHistory(key);
+    }
+
+    async _loadPowerHistory(key = this._powerHistoryCacheKey()) {
+      if (!this._hass || this._powerHistoryLoading) return;
+      this._powerHistoryLoading = true;
+      const request = ++this._powerHistoryRequest;
+      const hass = this._hass;
+      const range = this._historyRange;
+      const bounds = this._historyBounds(range);
+      const start = new Date(bounds.start);
+      const end = new Date(bounds.end);
+      try {
+        if (typeof hass.callApi !== 'function') throw new Error('History API unavailable');
+        const entity = encodeURIComponent(this._entity('power'));
+        const path = `history/period/${encodeURIComponent(start.toISOString())}?filter_entity_id=${entity}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response`;
+        const response = await hass.callApi('GET', path);
+        if (request !== this._powerHistoryRequest) return;
+        this._powerHistory = this._parseHistoryResponse(response, 'power');
+        this._powerHistoryKey = key;
+        this._powerHistoryAt = Date.now();
+      } catch (_error) {
+        if (request === this._powerHistoryRequest) {
+          this._powerHistory = [];
+          this._powerHistoryKey = key;
+          this._powerHistoryAt = Date.now();
+        }
+      } finally {
+        if (request === this._powerHistoryRequest) {
+          this._powerHistoryLoading = false;
           this._refreshChart();
         }
       }
@@ -5956,6 +6053,8 @@
           this._history = [];
           this._voltageHistoryKey = '';
           this._voltageHistory = [];
+          this._powerHistoryKey = '';
+          this._powerHistory = [];
           this.shadowRoot.querySelectorAll('[data-period]').forEach((button) => {
             const active = button.dataset.period === this._historyRange;
             button.classList.toggle('active', active);

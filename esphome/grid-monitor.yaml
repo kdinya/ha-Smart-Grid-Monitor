@@ -187,7 +187,7 @@ sensor:
     id: pzem0
     modbus_id: modbus1
     address: 1
-    update_interval: 2s
+    update_interval: 1s
     voltage:
       id: grid_voltage
       name: "Voltage"
