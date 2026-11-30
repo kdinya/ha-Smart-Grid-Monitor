@@ -142,7 +142,7 @@ class RepositoryContractTests(unittest.TestCase):
         params_chart = card.split("    _chart() {", 1)[1].split("    _readStatsStart()", 1)[0]
         self.assertIn("['voltage', 'power', 'frequency'].map", params_chart)
         self.assertIn("this._chartMetric = 'voltage';", card)
-        self.assertIn("frequency: { digits: 2, plausible: [40, 70]", card)
+        self.assertIn("frequency: { digits: 2, plausible: [45, 65]", card)
         self.assertNotIn("energy_total", params_chart)
         self.assertNotIn("cost_total", params_chart)
         energy = card.split("    _energy() {", 1)[1].split("    _energyChartControlsHtml()", 1)[0]
@@ -358,6 +358,8 @@ class RepositoryContractTests(unittest.TestCase):
         firmware = (ROOT / "esphome/grid-monitor.yaml").read_text(encoding="utf-8")
         card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
         self.assertIn("x < 80.0f || x > 300.0f", firmware)
+        self.assertIn("id(grid_voltage).raw_state", firmware)
+        self.assertIn("x < 45.0f || x > 65.0f", firmware)
         self.assertIn("id(g_v_min) <= 150.0f || id(g_v_min) > 300.0f", firmware)
         self.assertIn("v > 150.0f && v <= 300.0f", firmware)
         self.assertIn("id(g_p_min) <= 0.0f || id(g_p_min) > 30000.0f", firmware)
@@ -477,7 +479,7 @@ class RepositoryContractTests(unittest.TestCase):
             "voltage": "300.0f",
             "current": "100.0f",
             "power": "30000.0f",
-            "frequency": "70.0f",
+            "frequency": "65.0f",
             "power_factor": "1.0f",
             "energy": "10000000.0f",
         }
