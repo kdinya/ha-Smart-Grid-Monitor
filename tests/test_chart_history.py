@@ -3073,3 +3073,60 @@ assert.equal(power.length, 2);
 """
         result = subprocess.run(["node", "-e", script, str(ROOT / "grid-monitor-card.js")], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_power_and_frequency_history_end_together_with_the_voltage(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const registry = new Map();
+const context = {
+  window: { customCards: [] },
+  HTMLElement: class HTMLElement {},
+  customElements: { define: (name, value) => registry.set(name, value) },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const Card = registry.get('grid-monitor-card');
+const card = Object.create(Card.prototype);
+const at = (s) => new Date(Date.UTC(2026, 10, 29, 10, 0, s));
+card._historyRange = 'hour';
+card._historyWindowToken = () => '';
+card._entity = (key) => `sensor.${key}`;
+card._voltageHistoryKey = card._voltageHistoryCacheKey();
+// Voltage is real until 100 s, then there is no voltage until 300 s.
+card._voltageHistory = [
+  { time: at(0), value: 230 },
+  { time: at(100), value: 0, outage: true },
+  { time: at(300), value: 229 },
+];
+const summary = (items) => JSON.parse(JSON.stringify(Array.from(items, (p) => [p.time.getTime() / 1000 - at(0).getTime() / 1000, p.value, Boolean(p.outage)])));
+
+// Power: the stale 1500 W after the voltage ended is replaced by an outage, and the value after the outage comes back.
+const power = card._alignHistoryToVoltage([
+  { time: at(0), value: 1500 },
+  { time: at(60), value: 1500 },
+  { time: at(190), value: 0, outage: true },
+  { time: at(310), value: 800 },
+], 'power');
+assert.deepEqual(summary(power), [[0, 1500, false], [60, 1500, false], [100, 0, true], [300, 0, true], [310, 800, false]]);
+
+// Frequency: a gap instead of the stale 41.5 Hz.
+const frequency = card._alignHistoryToVoltage([
+  { time: at(0), value: 50 },
+  { time: at(150), value: 41.5 },
+  { time: at(200), value: null },
+  { time: at(320), value: 50 },
+], 'frequency');
+assert.deepEqual(summary(frequency), [[0, 50, false], [100, null, false], [300, null, false], [320, 50, false]]);
+
+// Voltage itself and other metrics are untouched, and so is history without a matching voltage history.
+const untouched = [{ time: at(0), value: 1 }];
+assert.equal(card._alignHistoryToVoltage(untouched, 'voltage'), untouched);
+card._voltageHistoryKey = 'other';
+assert.equal(card._alignHistoryToVoltage(untouched, 'power'), untouched);
+card._voltageHistoryKey = card._voltageHistoryCacheKey();
+card._voltageHistory = [{ time: at(0), value: 230 }];
+assert.equal(card._alignHistoryToVoltage(untouched, 'power'), untouched);
+"""
+        result = subprocess.run(["node", "-e", script, str(ROOT / "grid-monitor-card.js")], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)

@@ -3432,7 +3432,7 @@
       if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
       const durationMs = end - start;
 
-      const rawPower = (this._chartMetric || 'power') === 'power' ? this._history : (this._powerHistory || []);
+      const rawPower = this._alignHistoryToVoltage((this._chartMetric || 'power') === 'power' ? this._history : (this._powerHistory || []), 'power');
       const powerPts = (rawPower || []).map((p) => ({
         t: p.time instanceof Date ? p.time.getTime() : Number(p.time),
         v: p.value,
@@ -3727,6 +3727,7 @@
     _chartStatsHtml(metricKey = this._chartMetric || 'power', history = this._history, scope = 'params') {
       const isEnergy = scope === 'energy';
       const metric = CHART_METRICS[metricKey];
+      if (!isEnergy) history = this._alignHistoryToVoltage(history, metricKey);
       if (isEnergy && metricKey === 'energy_total' && this._energyHistoryUnitFactor(metricKey) === null) {
         return `<div class="chart-empty">${this._escape(this._t('energy_unit_unsupported'))}</div>`;
       }
@@ -4380,6 +4381,7 @@
     _chartSvg(metricKey = this._chartMetric || 'power', history = this._history, scope = 'params', loading = this._historyLoading) {
       if (loading && !history.length) return `<div class="chart-empty">${this._escape(this._t('loading'))}</div>`;
       const isEnergy = scope === 'energy';
+      if (!isEnergy) history = this._alignHistoryToVoltage(history, metricKey);
       const range = isEnergy ? this._energyHistoryRange : this._historyRange;
       const customRange = isEnergy ? this._energyCustomRange : this._historyCustomRange;
       const bounds = isEnergy ? this._energyHistoryBounds() : this._historyBounds();
@@ -5269,6 +5271,40 @@
     }
 
     _voltageHistoryCacheKey() { return `${this._historyRange}${this._historyWindowToken()}:${this._entity('voltage')}`; }
+
+    // Power and frequency only exist while the voltage does: the voltage outages cut their history so every metric ends together,
+    // instead of a dead device's last power or frequency staying on the chart until Home Assistant notices the lost connection.
+    _alignHistoryToVoltage(history, metricKey) {
+      if ((metricKey !== 'power' && metricKey !== 'frequency') || !Array.isArray(history) || !history.length) return history;
+      if (this._voltageHistoryKey !== this._voltageHistoryCacheKey()) return history;
+      const voltage = this._voltageHistory;
+      if (!Array.isArray(voltage) || !voltage.length) return history;
+      const outages = [];
+      for (let i = 0; i < voltage.length; i += 1) {
+        const start = voltage[i].time?.getTime?.();
+        if (!voltage[i].outage || !Number.isFinite(start) || (i > 0 && voltage[i - 1].outage)) continue;
+        let j = i + 1;
+        while (j < voltage.length && voltage[j].outage) j += 1;
+        const end = j < voltage.length ? voltage[j].time?.getTime?.() : Infinity;
+        outages.push({ start, end: Number.isFinite(end) ? end : Infinity });
+      }
+      if (!outages.length) return history;
+      const entries = [];
+      history.forEach((point) => {
+        const t = point.time?.getTime?.();
+        if (Number.isFinite(t) && outages.some((outage) => t >= outage.start && t < outage.end)) return;
+        entries.push({ t: Number.isFinite(t) ? t : 0, rank: 2, point });
+      });
+      outages.forEach((outage) => {
+        entries.push({ t: outage.start, rank: 0, point: metricKey === 'power' ? { time: new Date(outage.start), value: 0, outage: true } : { time: new Date(outage.start), value: null } });
+        if (!Number.isFinite(outage.end)) return;
+        // When the voltage is back, the metric continues from the last value that was recorded before that moment.
+        let last = null;
+        history.forEach((point) => { const t = point.time?.getTime?.(); if (Number.isFinite(t) && t < outage.end && (!last || t >= last.time.getTime())) last = point; });
+        if (last) entries.push({ t: outage.end, rank: 1, point: { ...last, time: new Date(outage.end) } });
+      });
+      return entries.sort((a, b) => a.t - b.t || a.rank - b.rank).map((entry) => entry.point);
+    }
 
     _syncVoltageHistoryFromChart() {
       const chartKey = `${this._historyRange}${this._historyWindowToken()}:voltage:${this._entity('voltage')}`;
