@@ -228,8 +228,8 @@ sensor:
       accuracy_decimals: 2
       filters:
         - lambda: |-
-            // Показання вважаються достовірними лише разом із достовірною напругою цього ж опитування (raw_state напруги оновлюється першим).
-            const float u = id(grid_voltage).raw_state;
+            // Показання вважаються достовірними лише разом із достовірною напругою цього ж опитування (get_raw_state() напруги оновлюється першим).
+            const float u = id(grid_voltage).get_raw_state();
             if (!std::isfinite(u) || u < 80.0f || u > 300.0f) return {};
             if (!std::isfinite(x) || x < 0.0f || x > 100.0f) return {};
             return x;
@@ -246,8 +246,8 @@ sensor:
       accuracy_decimals: 1
       filters:
         - lambda: |-
-            // Показання вважаються достовірними лише разом із достовірною напругою цього ж опитування (raw_state напруги оновлюється першим).
-            const float u = id(grid_voltage).raw_state;
+            // Показання вважаються достовірними лише разом із достовірною напругою цього ж опитування (get_raw_state() напруги оновлюється першим).
+            const float u = id(grid_voltage).get_raw_state();
             if (!std::isfinite(u) || u < 80.0f || u > 300.0f) return {};
             if (!std::isfinite(x) || x < 0.0f || x > 30000.0f) return {};
             return x;
@@ -268,8 +268,8 @@ sensor:
         - lambda: |-
             // PZEM-004T v3 вимірює частоту лише в межах 45–65 Гц і лише тоді, коли є напруга мережі.
             // Модуль, що «доживає» після зникнення мережі, ще відповідає, але віддає сміття (наприклад 41,5 Гц) —
-            // тому частоту приймаємо лише разом із достовірною напругою цього ж опитування (raw_state напруги оновлюється раніше).
-            const float u = id(grid_voltage).raw_state;
+            // тому частоту приймаємо лише разом із достовірною напругою цього ж опитування (get_raw_state() напруги оновлюється раніше).
+            const float u = id(grid_voltage).get_raw_state();
             if (!std::isfinite(x) || x < 45.0f || x > 65.0f) return {};
             if (!std::isfinite(u) || u < 80.0f || u > 300.0f) return {};
             return x;
@@ -287,8 +287,8 @@ sensor:
       accuracy_decimals: 2
       filters:
         - lambda: |-
-            // Показання вважаються достовірними лише разом із достовірною напругою цього ж опитування (raw_state напруги оновлюється першим).
-            const float u = id(grid_voltage).raw_state;
+            // Показання вважаються достовірними лише разом із достовірною напругою цього ж опитування (get_raw_state() напруги оновлюється першим).
+            const float u = id(grid_voltage).get_raw_state();
             if (!std::isfinite(u) || u < 80.0f || u > 300.0f) return {};
             if (!std::isfinite(x) || x < 0.0f || x > 1.0f) return {};
             return x;
