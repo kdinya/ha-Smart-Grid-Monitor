@@ -136,7 +136,7 @@
     voltage: { plausible: [50, 400] },
     current: { plausible: [0, 100], positiveMin: true },
     power: { plausible: [0, MAX_PLAUSIBLE_POWER_W], positiveMin: true },
-    frequency: { plausible: [40, 70] },
+    frequency: { plausible: [45, 65] },
     power_factor: { plausible: [0, 1], positiveMin: true },
   };
   const STATS_METRIC_KEYS = Object.keys(STATS_METRICS);
@@ -296,7 +296,7 @@
   const CHART_METRICS = {
     power: { digits: 0, plausible: [0, MAX_PLAUSIBLE_POWER_W], unit: (lang) => (lang === 'uk' ? 'Вт' : 'W') },
     voltage: { digits: 1, plausible: [50, 400], unit: (lang) => (lang === 'uk' ? 'В' : 'V') },
-    frequency: { digits: 2, plausible: [40, 70], unit: (lang) => (lang === 'uk' ? 'Гц' : 'Hz') },
+    frequency: { digits: 2, plausible: [45, 65], unit: (lang) => (lang === 'uk' ? 'Гц' : 'Hz') },
     energy_total: { digits: 3, plausible: [0, 1e7], unit: () => 'kWh' },
     cost_total: { digits: 2, plausible: [0, 1e9], unit: (lang, currency = 'UAH') => (currency === 'UAH' && lang === 'uk' ? 'грн' : currency) },
   };
