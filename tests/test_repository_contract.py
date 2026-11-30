@@ -359,6 +359,12 @@ class RepositoryContractTests(unittest.TestCase):
         card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
         self.assertIn("x < 80.0f || x > 300.0f", firmware)
         self.assertIn("id(grid_voltage).raw_state", firmware)
+        pzem = next(s for s in yaml.load(firmware, Loader=ESPHomeSafeLoader)["sensor"] if s.get("platform") == "pzemac")
+        for sensor_name in ("current", "power", "power_factor", "frequency"):
+            with self.subTest(voltage_gate=sensor_name):
+                gate_source = "\n".join(entry.get("lambda", "") for entry in pzem[sensor_name]["filters"] if isinstance(entry, dict))
+                self.assertIn("id(grid_voltage).raw_state", gate_source)
+                self.assertIn("u < 80.0f || u > 300.0f", gate_source)
         self.assertIn("x < 45.0f || x > 65.0f", firmware)
         self.assertIn("id(g_v_min) <= 150.0f || id(g_v_min) > 300.0f", firmware)
         self.assertIn("v > 150.0f && v <= 300.0f", firmware)
