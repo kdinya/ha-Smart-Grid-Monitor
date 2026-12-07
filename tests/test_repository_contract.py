@@ -508,7 +508,9 @@ class RepositoryContractTests(unittest.TestCase):
             with self.subTest(derived_sensor=name):
                 self.assertEqual(derived[name]["update_interval"], "2s")
         uptime = next(sensor for sensor in firmware["sensor"] if sensor.get("platform") == "uptime")
-        self.assertEqual(uptime["update_interval"], "60s")
+        self.assertEqual(uptime["update_interval"], "10s")
+        card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
+        self.assertIn("const HEARTBEAT_TIMEOUT_MS = 30000;", card)
 
     def test_card_expires_stale_esp_heartbeat_and_hides_old_measurements(self):
         import subprocess
@@ -544,11 +546,47 @@ class RepositoryContractTests(unittest.TestCase):
             } };
             assert.equal(card._effectiveEspStatus(), 'on');
             assert.equal(card._num('voltage'), 238.4);
-            card._hass.states['sensor.grid_monitor_uptime'].last_updated = new Date(Date.now() - 20000).toISOString();
+            card._hass.states['sensor.grid_monitor_uptime'].last_updated = new Date(Date.now() - 40000).toISOString();
             assert.equal(card._effectiveEspStatus(), 'off');
             assert.equal(card._num('voltage'), null);
             assert.equal(card._formatted('voltage'), 'Unavailable');
             assert.equal(card._displayStatus().status, 'Offline');
+        """)
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_card_shows_live_esp_immediately_despite_clock_skew_and_slow_heartbeat(self):
+        import subprocess
+        import textwrap
+
+        script = textwrap.dedent("""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            let Card;
+            const context = {
+              window: { customCards: [] },
+              customElements: { define: (name, value) => { if (name === 'grid-monitor-card') Card = value; } },
+              HTMLElement: class {}, Date, Intl, console, setTimeout, clearTimeout,
+            };
+            vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
+            const card = Object.create(Card.prototype);
+            card._config = { prefix: 'grid_monitor', entities: {}, language: 'en' };
+            card._entityOverrides = {};
+            const uptime = { state: '100', last_updated: new Date(Date.now() - 5000).toISOString() };
+            card._hass = { language: 'en', states: {
+              'binary_sensor.grid_monitor_esp_status': { state: 'on' },
+              'sensor.grid_monitor_uptime': uptime,
+              'sensor.grid_monitor_power_source_status': { state: 'pzem_online_source_unconfirmed' },
+              'binary_sensor.grid_monitor_voltage_out_of_range': { state: 'off' },
+            } };
+            assert.equal(card._effectiveEspStatus(), 'on', 'a recent heartbeat shows the ESP online on first render');
+            assert.equal(card._displayStatus().pzemOnline, true, 'PZEM status is shown together with the ESP');
+            // A newly received heartbeat counts from the moment the browser saw it, whatever its server timestamp says.
+            card._hass.states['sensor.grid_monitor_uptime'] = { state: '160', last_updated: new Date(Date.parse(uptime.last_updated) + 60000).toISOString() };
+            assert.equal(card._effectiveEspStatus(), 'on');
+            // Older firmware with a 60 s heartbeat is tolerated once two beats were observed.
+            assert.equal(card._heartbeatTimeoutMs(), 150000);
         """)
         result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
