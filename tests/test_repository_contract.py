@@ -47,7 +47,7 @@ class RepositoryContractTests(unittest.TestCase):
         firmware = (ROOT / "esphome" / "grid-monitor.yaml").read_text(encoding="utf-8")
         self.assertIn("id: flush_outage_counters", firmware)
         self.assertIn("global_preferences->sync();", firmware)
-        self.assertEqual(firmware.count("id(flush_outage_counters).execute();"), 2, "flush at outage start and at recovery")
+        self.assertEqual(firmware.count("id(flush_outage_counters).execute();"), 3, "flush at outage start, at recovery and when the start time becomes known")
 
     def test_wifi_reboots_after_two_minutes_without_connection(self):
         firmware = (ROOT / "esphome" / "grid-monitor.yaml").read_text(encoding="utf-8")
@@ -508,7 +508,7 @@ class RepositoryContractTests(unittest.TestCase):
             with self.subTest(derived_sensor=name):
                 self.assertEqual(derived[name]["update_interval"], "2s")
         uptime = next(sensor for sensor in firmware["sensor"] if sensor.get("platform") == "uptime")
-        self.assertEqual(uptime["update_interval"], "5s")
+        self.assertEqual(uptime["update_interval"], "60s")
 
     def test_card_expires_stale_esp_heartbeat_and_hides_old_measurements(self):
         import subprocess
@@ -702,6 +702,32 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertNotIn("_resetChartZoomSelection()", handler)
         self.assertNotIn("_chartRangeSummaryApplied = false", handler)
         self.assertNotIn("_historyCustomRange = null", handler)
+
+class RecorderLoadAndRestartTests(unittest.TestCase):
+    def setUp(self):
+        self.source = (ROOT / "esphome/grid-monitor.yaml").read_text(encoding="utf-8")
+        self.firmware = yaml.load(self.source, Loader=ESPHomeSafeLoader)
+
+    def test_home_assistant_receives_changes_and_a_heartbeat(self):
+        pzem = next(sensor for sensor in self.firmware["sensor"] if sensor.get("platform") == "pzemac")
+        for key in ("voltage", "current", "power", "frequency", "power_factor"):
+            with self.subTest(raw=key):
+                self.assertTrue(pzem[key].get("internal"), "raw per-second values stay inside the ESP")
+        copies = {sensor["name"]: sensor for sensor in self.firmware["sensor"] if sensor.get("platform") == "copy"}
+        expected = {"Voltage": 0.09, "Current": 0.009, "Power": 0.9, "Frequency": 0.09, "Power Factor": 0.009}
+        for name, delta in expected.items():
+            with self.subTest(copy=name):
+                rules = copies[name]["filters"][0]["or"]
+                self.assertIn({"delta": delta}, rules)
+                self.assertIn({"throttle": "60s"}, rules)
+
+    def test_outage_survives_an_esp_restart(self):
+        globals_ = {item["id"]: item for item in self.firmware["globals"]}
+        self.assertTrue(globals_["outage_persist"]["restore_value"])
+        self.assertTrue(globals_["outage_start_epoch"]["restore_value"])
+        self.assertIn("!id(pzem_seen) && now_ms >= 15000", self.source, "boot without PZEM starts an event after 15 s")
+        self.assertIn("start_outage(0, false);", self.source, "a restored event continues without a second count")
+        self.assertIn("start_outage(0, true);", self.source)
 
 
 if __name__ == "__main__":

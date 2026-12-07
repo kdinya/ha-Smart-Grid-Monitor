@@ -2661,6 +2661,70 @@ assert.ok(Math.abs(params.total_energy_kwh - 1) < 1e-9, `energy=${params.total_e
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
 
+    def test_long_ranges_use_statistics_with_raw_tail_and_keep_extremes(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const registry = new Map();
+const context = {
+  window: { customCards: [] },
+  HTMLElement: class HTMLElement {},
+  customElements: { define: (name, value) => registry.set(name, value) },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const Card = registry.get('grid-monitor-card');
+const card = Object.create(Card.prototype);
+const end = new Date(Date.now());
+const start = new Date(end.getTime() - 3 * 24 * 3600e3);
+const h = 3600e3;
+const calls = [];
+const paths = [];
+const hass = {
+  callWS: async (msg) => { calls.push(msg); return { 'sensor.p': [
+    { start: start.getTime(), end: start.getTime() + 300e3, mean: 200, min: 150, max: 4000 },
+    { start: start.getTime() + 300e3, end: start.getTime() + 600e3, mean: 210, min: 190, max: 260 },
+    { start: start.getTime() + h, end: end.getTime() - 600e3, mean: 220, min: 200, max: 240 },
+  ] }; },
+  callApi: async (method, path) => { paths.push(path); return [[{ state: '230', last_changed: new Date(end.getTime() - 600e3).toISOString() }, { state: '240', last_changed: new Date(end.getTime() - 60e3).toISOString() }]]; },
+};
+(async () => {
+  const series = await card._fetchHistorySeries(hass, 'sensor.p', 'power', start, end);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].type, 'recorder/statistics_during_period');
+  assert.equal(calls[0].period, '5minute');
+  assert.equal(paths.length, 1, 'only the uncompiled tail comes from raw history');
+  assert.equal(series[0].max, 4000, 'peaks survive the mean');
+  assert.ok(series.some((p) => p.outage && p.value === 0), 'missing statistics are an outage, not a bridge');
+  assert.equal(series[series.length - 1].value, 240);
+
+  // Up to a day the raw history is used as before.
+  calls.length = 0; paths.length = 0;
+  await card._fetchHistorySeries(hass, 'sensor.p', 'power', new Date(end.getTime() - 12 * h), end);
+  assert.equal(calls.length, 0);
+  assert.equal(paths.length, 1);
+
+  // Prefetching extra history around a day view does not switch it to statistics.
+  await card._fetchHistorySeries(hass, 'sensor.p', 'power', new Date(end.getTime() - 48 * h), end, 24 * h);
+  assert.equal(calls.length, 0);
+
+  // Statistics failure falls back to raw history.
+  const failing = { ...hass, callWS: async () => { throw new Error('no stats'); } };
+  paths.length = 0;
+  const fallback = await card._fetchHistorySeries(failing, 'sensor.p', 'power', start, end);
+  assert.equal(paths.length, 1);
+  assert.ok(fallback.length > 0);
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+        result = subprocess.run(
+            ["node", "-e", script, str(ROOT / "grid-monitor-card.js")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
 
