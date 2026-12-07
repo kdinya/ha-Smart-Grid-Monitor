@@ -98,7 +98,9 @@
 
   const SETTING_ENTITY_KEYS = new Set(['sag_threshold', 'swell_threshold', 'nominal_voltage', 'tariff_day', 'tariff_night']);
   const TIMESTAMP_ENTITY_KEYS = new Set(['voltage', 'power', 'current', 'uptime']);
-  const HEARTBEAT_TIMEOUT_MS = 15000;
+  // Firmware publishes Uptime every 10 s; three missed beats mark the ESP offline.
+  const HEARTBEAT_TIMEOUT_MS = 30000;
+  const HEARTBEAT_MAX_TIMEOUT_MS = 180000;
   // Visible chart ranges longer than this are drawn from long-term statistics; 5-minute rows are kept for about 10 days.
   const HISTORY_STATISTICS_MIN_SPAN_MS = 24 * 3600e3 + 60e3;
   const HISTORY_FIVE_MINUTE_RETENTION_MS = 9.5 * 24 * 3600e3;
@@ -1573,9 +1575,33 @@
     _state(key) { return this._hass?.states?.[this._entity(key)] || null; }
     _raw(key) { return this._state(key)?.state ?? null; }
     _heartbeatFresh() {
-      const updatedAt = Date.parse(this._state('uptime')?.last_updated || '');
-      if (!Number.isFinite(updatedAt)) return null;
-      return Date.now() - updatedAt <= HEARTBEAT_TIMEOUT_MS;
+      const seenAt = this._heartbeatSeenAt();
+      if (!Number.isFinite(seenAt)) return null;
+      return Date.now() - seenAt <= this._heartbeatTimeoutMs();
+    }
+    _heartbeatSeenAt() {
+      const state = this._state('uptime');
+      const updatedAt = Date.parse(state?.last_updated || '');
+      if (!Number.isFinite(updatedAt)) return NaN;
+      const now = Date.now();
+      const beat = this._heartbeat || (this._heartbeat = { updatedAt: NaN, seenAt: NaN, value: NaN, intervalMs: NaN });
+      if (Number.isFinite(beat.updatedAt) && updatedAt <= beat.updatedAt) {
+        return updatedAt === beat.updatedAt ? beat.seenAt : Math.min(now, updatedAt);
+      }
+      const value = Number(state?.state);
+      const first = !Number.isFinite(beat.updatedAt);
+      if (!first && Number.isFinite(value) && Number.isFinite(beat.value) && value > beat.value) beat.intervalMs = (value - beat.value) * 1000;
+      // The first beat is aged by Home Assistant's timestamp; later beats count from the moment this browser saw them,
+      // so a skewed browser clock cannot keep a live ESP marked offline.
+      beat.seenAt = first ? Math.min(now, updatedAt) : now;
+      beat.updatedAt = updatedAt;
+      beat.value = value;
+      return beat.seenAt;
+    }
+    _heartbeatTimeoutMs() {
+      const interval = this._heartbeat?.intervalMs;
+      if (!Number.isFinite(interval) || interval <= 0) return HEARTBEAT_TIMEOUT_MS;
+      return Math.min(HEARTBEAT_MAX_TIMEOUT_MS, Math.max(HEARTBEAT_TIMEOUT_MS, interval * 2.5));
     }
     _effectiveEspStatus() {
       const state = this._raw('esp_status');
@@ -1584,12 +1610,12 @@
       return this._heartbeatFresh() === false ? 'off' : 'on';
     }
     _scheduleHeartbeatExpiry() {
-      if (this._heartbeatTimer !== null) window.clearTimeout(this._heartbeatTimer);
+      if (this._heartbeatTimer !== null && this._heartbeatTimer !== undefined) window.clearTimeout(this._heartbeatTimer);
       this._heartbeatTimer = null;
       if (this._raw('esp_status') !== 'on' || this._effectiveEspStatus() !== 'on') return;
-      const updatedAt = Date.parse(this._state('uptime')?.last_updated || '');
-      if (!Number.isFinite(updatedAt)) return;
-      const remaining = updatedAt + HEARTBEAT_TIMEOUT_MS - Date.now() + 25;
+      const seenAt = this._heartbeatSeenAt();
+      if (!Number.isFinite(seenAt)) return;
+      const remaining = seenAt + this._heartbeatTimeoutMs() - Date.now() + 25;
       if (remaining <= 0) {
         this._refreshConnectivityUI();
         return;
