@@ -99,6 +99,9 @@
   const SETTING_ENTITY_KEYS = new Set(['sag_threshold', 'swell_threshold', 'nominal_voltage', 'tariff_day', 'tariff_night']);
   const TIMESTAMP_ENTITY_KEYS = new Set(['voltage', 'power', 'current', 'uptime']);
   const HEARTBEAT_TIMEOUT_MS = 15000;
+  // Visible chart ranges longer than this are drawn from long-term statistics; 5-minute rows are kept for about 10 days.
+  const HISTORY_STATISTICS_MIN_SPAN_MS = 24 * 3600e3 + 60e3;
+  const HISTORY_FIVE_MINUTE_RETENTION_MS = 9.5 * 24 * 3600e3;
   // A voltage sample older than this, followed by an unavailable state, belongs to a device that had already lost power.
   const VOLTAGE_STALE_MS = 30000;
   const MAX_PLAUSIBLE_POWER_W = 30000;
@@ -3436,6 +3439,8 @@
       const powerPts = (rawPower || []).map((p) => ({
         t: p.time instanceof Date ? p.time.getTime() : Number(p.time),
         v: p.value,
+        mn: Number.isFinite(p.min) ? p.min : p.value,
+        mx: Number.isFinite(p.max) ? p.max : p.value,
         outage: Boolean(p.outage)
       })).filter((p) => Number.isFinite(p.t)).sort((a, b) => a.t - b.t);
 
@@ -3443,6 +3448,8 @@
       const voltPts = (rawVoltage || []).map((p) => ({
         t: p.time instanceof Date ? p.time.getTime() : Number(p.time),
         v: p.value,
+        mn: Number.isFinite(p.min) ? p.min : p.value,
+        mx: Number.isFinite(p.max) ? p.max : p.value,
         outage: Boolean(p.outage)
       })).filter((p) => Number.isFinite(p.t)).sort((a, b) => a.t - b.t);
 
@@ -3459,19 +3466,24 @@
 
       const pIntervals = [];
       let currT = start;
-      let currVal = pPrior ? pPrior.v : (pWithin.length ? pWithin[0].v : null);
+      const pFirst = pPrior || pWithin[0] || null;
+      let currVal = pFirst ? pFirst.v : null;
+      let currMin = pFirst ? pFirst.mn : null;
+      let currMax = pFirst ? pFirst.mx : null;
       let currOutage = pPrior ? pPrior.outage : false;
 
       for (const pt of pWithin) {
         if (pt.t > currT) {
-          pIntervals.push({ t0: currT, t1: pt.t, dt: pt.t - currT, v: currVal, outage: currOutage });
+          pIntervals.push({ t0: currT, t1: pt.t, dt: pt.t - currT, v: currVal, mn: currMin, mx: currMax, outage: currOutage });
         }
         currT = pt.t;
         currVal = pt.v;
+        currMin = pt.mn;
+        currMax = pt.mx;
         currOutage = pt.outage;
       }
       if (currT < end) {
-        pIntervals.push({ t0: currT, t1: end, dt: end - currT, v: currVal, outage: currOutage });
+        pIntervals.push({ t0: currT, t1: end, dt: end - currT, v: currVal, mn: currMin, mx: currMax, outage: currOutage });
       }
 
       let totalEnergyKwh = 0;
@@ -3490,8 +3502,10 @@
           totalEnergyKwh += eKwh;
           activePowerWeighted += val * dt;
           activePowerDuration += dt;
-          if (minPower === null || val < minPower) minPower = val;
-          if (peakPower === null || val > peakPower) peakPower = val;
+          const lowPower = Number.isFinite(iv.mn) && iv.mn > 0 ? iv.mn : val;
+          const highPower = Number.isFinite(iv.mx) ? Math.max(val, iv.mx) : val;
+          if (minPower === null || lowPower < minPower) minPower = lowPower;
+          if (peakPower === null || highPower > peakPower) peakPower = highPower;
 
           const midT = new Date((iv.t0 + iv.t1) / 2);
           const hour = midT.getHours();
@@ -3508,19 +3522,24 @@
 
       const vIntervals = [];
       let vCurrT = start;
-      let vCurrVal = vPrior ? vPrior.v : (vWithin.length ? vWithin[0].v : null);
+      const vFirst = vPrior || vWithin[0] || null;
+      let vCurrVal = vFirst ? vFirst.v : null;
+      let vCurrMin = vFirst ? vFirst.mn : null;
+      let vCurrMax = vFirst ? vFirst.mx : null;
       let vCurrOutage = vPrior ? vPrior.outage : false;
 
       for (const pt of vWithin) {
         if (pt.t > vCurrT) {
-          vIntervals.push({ t0: vCurrT, t1: pt.t, dt: pt.t - vCurrT, v: vCurrVal, outage: vCurrOutage });
+          vIntervals.push({ t0: vCurrT, t1: pt.t, dt: pt.t - vCurrT, v: vCurrVal, mn: vCurrMin, mx: vCurrMax, outage: vCurrOutage });
         }
         vCurrT = pt.t;
         vCurrVal = pt.v;
+        vCurrMin = pt.mn;
+        vCurrMax = pt.mx;
         vCurrOutage = pt.outage;
       }
       if (vCurrT < end) {
-        vIntervals.push({ t0: vCurrT, t1: end, dt: end - vCurrT, v: vCurrVal, outage: vCurrOutage });
+        vIntervals.push({ t0: vCurrT, t1: end, dt: end - vCurrT, v: vCurrVal, mn: vCurrMin, mx: vCurrMax, outage: vCurrOutage });
       }
 
       let voltageWeighted = 0;
@@ -3546,8 +3565,10 @@
           if (Number.isFinite(val) && val >= 50) {
             voltageWeighted += val * dt;
             voltageDuration += dt;
-            if (minVoltage === null || val < minVoltage) minVoltage = val;
-            if (maxVoltage === null || val > maxVoltage) maxVoltage = val;
+            const lowVoltage = Number.isFinite(iv.mn) && iv.mn >= 50 ? Math.min(val, iv.mn) : val;
+            const highVoltage = Number.isFinite(iv.mx) ? Math.max(val, iv.mx) : val;
+            if (minVoltage === null || lowVoltage < minVoltage) minVoltage = lowVoltage;
+            if (maxVoltage === null || highVoltage > maxVoltage) maxVoltage = highVoltage;
           }
         }
       }
@@ -5333,7 +5354,7 @@
         const time = new Date(item.last_changed || item.last_updated);
         // No PZEM data (unavailable/unknown or below the mains threshold) means there was no voltage: draw 0, not a bridge.
         if (metricKey === 'voltage' && !plausible && !(Number.isFinite(value) && value > maxValid)) return [{ time, value: 0, outage: true }];
-        if (metricKey === 'voltage' && plausible) {
+        if (metricKey === 'voltage' && plausible && !Number.isFinite(item.min)) {
           // The last sample of a dead device stays in Home Assistant until the connection times out. When the entity then turns
           // unavailable, the sample stops counting after the stale limit instead of being drawn as a live voltage for minutes.
           const following = series[index + 1];
@@ -5346,7 +5367,13 @@
         // Power without a reading (PZEM or ESP offline) drops to 0 with sharp steps, never a curve bridged across the outage.
         // Numeric but implausible samples (negative or above the limit) stay empty so they cannot distort the scale.
         if (metricKey === 'power' && !Number.isFinite(value)) return [{ time, value: 0, outage: true }];
-        return [{ time, value: plausible ? value : null }];
+        const point = { time, value: plausible ? value : null };
+        // Long-term statistics rows keep the real extremes of their period, so range summaries do not lose peaks to the mean.
+        if (plausible && Number.isFinite(item.min) && Number.isFinite(item.max)) {
+          point.min = Math.max(minValid, item.min);
+          point.max = Math.min(maxValid, item.max);
+        }
+        return [point];
       })
         .filter((item) => Number.isFinite(item.time.getTime()))
         .sort((a, b) => a.time - b.time);
@@ -5369,6 +5396,55 @@
       return clamped;
     }
 
+    // Ranges longer than a day come from Home Assistant long-term statistics (5-minute or hourly mean/min/max) instead of
+    // every raw state: with per-second telemetry the raw history of a week is hundreds of thousands of rows. The few
+    // minutes the statistics have not compiled yet are read from the raw history, so the chart still reaches "now".
+    async _fetchHistorySeries(hass, entityId, metricKey, start, end, visibleSpanMs = end.getTime() - start.getTime()) {
+      const startMs = start.getTime();
+      const endMs = end.getTime();
+      const rawPath = (from) => `history/period/${encodeURIComponent(from.toISOString())}?filter_entity_id=${encodeURIComponent(entityId)}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response`;
+      const useStatistics = visibleSpanMs > HISTORY_STATISTICS_MIN_SPAN_MS && typeof hass.callWS === 'function';
+      if (useStatistics) {
+        try {
+          const period = startMs >= Date.now() - HISTORY_FIVE_MINUTE_RETENTION_MS ? '5minute' : 'hour';
+          const periodMs = period === '5minute' ? 300e3 : 3600e3;
+          const result = await hass.callWS({
+            type: 'recorder/statistics_during_period',
+            start_time: start.toISOString(),
+            end_time: end.toISOString(),
+            statistic_ids: [entityId],
+            period,
+            types: ['mean', 'min', 'max']
+          });
+          const rows = Array.isArray(result?.[entityId]) ? result[entityId] : [];
+          const toMs = (value) => (typeof value === 'number' ? value : Date.parse(value));
+          const items = [];
+          let lastEnd = NaN;
+          for (const row of rows) {
+            const rowStart = toMs(row.start);
+            const rowEnd = Number.isFinite(toMs(row.end)) ? toMs(row.end) : rowStart + periodMs;
+            if (!Number.isFinite(rowStart) || !Number.isFinite(Number(row.mean))) continue;
+            // A missing period means the sensor recorded nothing (ESP or PZEM offline): mark it, never bridge across it.
+            if (Number.isFinite(lastEnd) && rowStart > lastEnd + 1000) items.push({ state: 'unavailable', last_changed: new Date(lastEnd).toISOString() });
+            items.push({ state: String(row.mean), min: Number(row.min), max: Number(row.max), last_changed: new Date(rowStart).toISOString() });
+            lastEnd = rowEnd;
+          }
+          if (items.length) {
+            if (lastEnd < endMs - 1000) {
+              const tail = await hass.callApi('GET', rawPath(new Date(lastEnd)));
+              const tailSeries = Array.isArray(tail?.[0]) ? tail[0] : [];
+              items.push(...tailSeries.filter((item) => Date.parse(item.last_changed || item.last_updated) >= lastEnd - 1000));
+            }
+            return this._parseHistoryResponse([items], metricKey);
+          }
+        } catch (_error) {
+          // Fall back to the raw history below.
+        }
+      }
+      const response = await hass.callApi('GET', rawPath(start));
+      return this._parseHistoryResponse(response, metricKey);
+    }
+
     async _loadHistory(key = `${this._historyRange}${this._historyWindowToken()}:${this._chartMetric || 'power'}:${this._entity(this._chartMetric || 'power')}`) {
       if (!this._hass || this._historyLoading) return;
       this._historyLoading = true;
@@ -5387,11 +5463,9 @@
       }
       try {
         if (typeof hass.callApi !== 'function') throw new Error('History API unavailable');
-        const entity = encodeURIComponent(this._entity(metricKey));
-        const path = `history/period/${encodeURIComponent(start.toISOString())}?filter_entity_id=${entity}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response`;
-        const response = await hass.callApi('GET', path);
+        const series = await this._fetchHistorySeries(hass, this._entity(metricKey), metricKey, start, end, bounds.end - bounds.start);
         if (request !== this._historyRequest) return;
-        this._history = this._parseHistoryResponse(response, metricKey);
+        this._history = series;
         this._historyBufferStart = fetchBounds.start;
         this._historyBufferEnd = fetchBounds.end;
         this._historyKey = key;
@@ -5426,11 +5500,9 @@
       const end = new Date(bounds.end);
       try {
         if (typeof hass.callApi !== 'function') throw new Error('History API unavailable');
-        const entity = encodeURIComponent(this._entity('voltage'));
-        const path = `history/period/${encodeURIComponent(start.toISOString())}?filter_entity_id=${entity}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response`;
-        const response = await hass.callApi('GET', path);
+        const series = await this._fetchHistorySeries(hass, this._entity('voltage'), 'voltage', start, end);
         if (request !== this._voltageHistoryRequest) return;
-        this._voltageHistory = this._parseHistoryResponse(response, 'voltage');
+        this._voltageHistory = series;
         this._voltageHistoryKey = key;
         this._voltageHistoryAt = Date.now();
       } catch (_error) {
@@ -5477,11 +5549,9 @@
       const end = new Date(bounds.end);
       try {
         if (typeof hass.callApi !== 'function') throw new Error('History API unavailable');
-        const entity = encodeURIComponent(this._entity('power'));
-        const path = `history/period/${encodeURIComponent(start.toISOString())}?filter_entity_id=${entity}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response`;
-        const response = await hass.callApi('GET', path);
+        const series = await this._fetchHistorySeries(hass, this._entity('power'), 'power', start, end);
         if (request !== this._powerHistoryRequest) return;
-        this._powerHistory = this._parseHistoryResponse(response, 'power');
+        this._powerHistory = series;
         this._powerHistoryKey = key;
         this._powerHistoryAt = Date.now();
       } catch (_error) {
