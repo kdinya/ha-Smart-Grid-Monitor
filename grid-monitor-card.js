@@ -6362,6 +6362,7 @@
             bodyElement.querySelector('[data-dialog-action]')?.focus();
           }
         });
+        this._isolateDialog(dialog);
         this.shadowRoot.append(dialog);
         (input() || dialog.querySelector('button'))?.focus();
       });
@@ -7164,10 +7165,42 @@
             }
           }
         });
+        this._isolateDialog(dialog);
         this.shadowRoot.append(dialog);
         const focusTarget = dialog.querySelector('[data-dialog-action="confirm"], [data-dialog-action="close"]');
         if (focusTarget) focusTarget.focus();
       });
+    }
+
+    // Keep gestures inside an open dialog: the page and the card underneath must not scroll or pan.
+    _isolateDialog(dialog) {
+      const scroller = (target) => {
+        const panel = dialog.querySelector('.app-dialog');
+        return panel && target instanceof Node && panel.contains(target) ? panel : null;
+      };
+      const canScroll = (panel, delta) => {
+        if (!panel || panel.scrollHeight <= panel.clientHeight + 1) return false;
+        if (delta < 0) return panel.scrollTop > 0;
+        if (delta > 0) return panel.scrollTop + panel.clientHeight < panel.scrollHeight - 1;
+        return false;
+      };
+      let touchY = null;
+      dialog.addEventListener('wheel', (event) => {
+        if (!canScroll(scroller(event.target), event.deltaY)) event.preventDefault();
+        event.stopPropagation();
+      }, { passive: false });
+      dialog.addEventListener('touchstart', (event) => {
+        touchY = event.touches?.[0]?.clientY ?? null;
+        event.stopPropagation();
+      }, { passive: true });
+      dialog.addEventListener('touchmove', (event) => {
+        const y = event.touches?.[0]?.clientY;
+        const delta = touchY === null || y === undefined ? 0 : touchY - y;
+        if (y !== undefined) touchY = y;
+        if (event.touches?.length > 1 || !canScroll(scroller(event.target), delta)) event.preventDefault();
+        event.stopPropagation();
+      }, { passive: false });
+      ['pointerdown', 'pointermove'].forEach((type) => dialog.addEventListener(type, (event) => event.stopPropagation()));
     }
 
     _finishDialog(result) {
@@ -7280,8 +7313,8 @@
         @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
         @container (max-width:760px){.energy-hero{grid-template-columns:1fr}.energy-visual{min-height:145px}.energy-object{width:76px;height:76px;right:10px;bottom:8px}.settings-hero{gap:11px;padding:12px}.chip-art{width:56px;height:56px}.device-copy strong{font-size:15px}.device-status{font-size:12px}}
         @container (max-width:420px){.energy-visual{min-height:130px;padding:15px}.energy-visual .hero-number{font-size:clamp(24px,7cqw,31px);max-width:80%}.energy-visual small{font-size:11px;max-width:80%}.energy-object{width:58px;height:58px;right:8px;bottom:6px;opacity:.8}.settings-hero{flex-wrap:wrap}.chip-art{width:46px;height:46px}.device-status{margin-left:6px}.banner strong{max-width:68%}}
-        .app-dialog-backdrop{position:fixed;inset:0;z-index:99999;display:grid;place-items:center;padding:18px;background:rgba(2,8,18,.78);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
-        .app-dialog{width:min(100%,430px);padding:24px;border:1px solid #55bfff75;border-radius:22px;background:radial-gradient(ellipse at 50% 0%,#17436a,#0b1728 68%);color:#f3f7ff;box-shadow:0 24px 70px #000c,inset 0 1px 0 #ffffff20;text-align:center}
+        .app-dialog-backdrop{position:fixed;inset:0;z-index:99999;display:grid;place-items:center;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));overflow:hidden;overscroll-behavior:contain;touch-action:none;background:rgba(2,8,18,.78);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
+        .app-dialog{width:min(100%,430px);min-width:0;max-height:calc(100dvh - 24px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:24px;border:1px solid #55bfff75;border-radius:22px;background:radial-gradient(ellipse at 50% 0%,#17436a,#0b1728 68%);color:#f3f7ff;box-shadow:0 24px 70px #000c,inset 0 1px 0 #ffffff20;text-align:center}
         .dialog-mark{width:48px;height:48px;margin:0 auto 14px;display:grid;place-items:center;border-radius:15px;border:1px solid #32b7ff6e;background:linear-gradient(145deg,#0d5893,#0b2949);color:#77d6ff;font-size:28px;font-weight:800;box-shadow:0 0 24px #078fff33}.dialog-mark .icon{width:25px;height:25px}
         .back-to-top{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));z-index:10000;width:54px;height:54px;display:grid;place-items:center;border:1px solid #75d5ff9c;border-radius:50%;background:linear-gradient(145deg,#0da8f4,#0759b7);color:#fff;box-shadow:0 8px 24px #0009,0 0 20px #079fff55;cursor:pointer;transition:transform .18s,box-shadow .18s}.back-to-top:hover{transform:translateY(-3px);box-shadow:0 11px 28px #000a,0 0 24px #079fff88}.back-to-top .icon{width:27px;height:27px}.back-to-top[hidden]{display:none}
         .back-to-top{inset:auto max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) auto;margin:0}.back-to-top:not(:popover-open){display:none}
@@ -7822,12 +7855,12 @@
         .meter-tile b{font-size:clamp(16px,6.4cqw,34px);font-weight:800;line-height:1.1;color:#fff;white-space:nowrap}.meter-tile>span:last-child{color:#8fa6c4;font-size:clamp(12px,3.6cqw,16px)}
         .meter-note{margin:0;text-align:center;color:var(--muted);font-size:14px;line-height:1.45}
         .meter-mode-choice{display:grid;gap:8px;margin:4px 0 10px;padding:0;border:0;min-width:0}.meter-mode-choice legend{padding:0;margin-bottom:6px;color:var(--muted)}
-        .meter-mode-option{display:grid;grid-template-columns:auto 1fr;text-align:left;gap:10px;align-items:start;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.25);background:rgba(4,12,26,.55);cursor:pointer}
+        .meter-mode-option{display:grid;grid-template-columns:auto minmax(0,1fr);min-width:0;text-align:left;gap:10px;align-items:start;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.25);background:rgba(4,12,26,.55);cursor:pointer}
         .meter-mode-option:has(input:checked){border-color:var(--blue);background:rgba(18,120,255,.14)}.meter-mode-option input{margin:3px 0 0;accent-color:var(--blue)}.meter-mode-option b{display:block}.meter-mode-option small{display:block;margin-top:3px;color:var(--muted);line-height:1.4}
         .energy-history-card.meter-mode .chart-head h2{display:none}
         @media (max-width:420px){.meter-header{gap:10px}.meter-header-icon{width:46px;height:46px;border-radius:13px}.meter-header-icon svg{width:24px;height:24px}.meter-tiles{gap:8px}.meter-tile{padding:12px 4px}}
-        .meter-dialog{width:min(92vw,460px)}.meter-dialog-hint,.meter-dialog-preview,.meter-dialog-result{margin:0 0 10px;color:var(--muted);line-height:1.45}.meter-dialog-facts{display:grid;gap:6px;margin:0 0 12px}.meter-dialog-facts div{display:flex;justify-content:space-between;gap:12px}.meter-dialog-facts dt{color:var(--muted)}.meter-dialog-facts dd{margin:0;font-weight:700;text-align:right}
-        .meter-dialog-field{display:grid;gap:6px;margin-bottom:8px}.meter-dialog-field input{font:inherit;font-size:20px;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.45);background:rgba(4,12,26,.8);color:#fff}.meter-dialog-field input:focus{outline:2px solid var(--blue)}
+        .meter-dialog{width:min(100%,460px)}.meter-dialog [data-meter-dialog-body]{min-width:0}.meter-dialog-hint,.meter-dialog-preview,.meter-dialog-result{margin:0 0 10px;color:var(--muted);line-height:1.45}.meter-dialog-facts{display:grid;gap:6px;margin:0 0 12px}.meter-dialog-facts div{display:flex;justify-content:space-between;gap:12px;min-width:0}.meter-dialog-facts dt,.meter-dialog-facts dd{min-width:0;overflow-wrap:anywhere}.meter-dialog-facts dt{color:var(--muted)}.meter-dialog-facts dd{margin:0;font-weight:700;text-align:right}
+        .meter-dialog-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-bottom:8px;min-width:0}.meter-dialog-field input{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;font-size:20px;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.45);background:rgba(4,12,26,.8);color:#fff}.meter-dialog-field input:focus{outline:2px solid var(--blue)}
         .meter-dialog-preview{min-height:1.4em;color:var(--cyan);font-weight:700}.meter-dialog-error{margin:0 0 10px;color:var(--red)}.meter-dialog-error[hidden]{display:none}.meter-dialog-reset{display:block;margin:12px auto 0;background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;font:inherit}
         .chart-head .periods[data-energy-metrics]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;margin:0}
         @media (prefers-reduced-motion:reduce){.drum-strip{transition:none}.meter-led-light.blinking{animation:none;opacity:1}}
