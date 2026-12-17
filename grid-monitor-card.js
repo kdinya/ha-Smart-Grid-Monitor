@@ -112,7 +112,8 @@
   const METER_LED_MAX_PERIOD_S = 20;
   const METER_INTEGER_DRUMS = 6;
   // Faceplate labels of the real meter; each can be overridden in the card options.
-  const METER_DEFAULTS = { brand: 'NIK', model: 'НІК 2102-02', serial: '1139421', year: '2011' };
+  const METER_DEFAULTS = { model: 'KDinya Lab', year: '2026' };
+  const METER_REPOSITORY = 'kdinya/ha-Smart-Grid-Monitor';
   const METER_QR_URL = 'https://github.com/kdinya/ha-Smart-Grid-Monitor';
   // QR code of METER_QR_URL (33×33 modules, error correction M), one path unit per module.
   const METER_QR_SIZE = 33;
@@ -213,7 +214,7 @@
       meter_dialog_first_hint: 'Введіть показ лічильника один раз, з десятими, як на барабані. Далі ESP сама додає до нього кожен замір PZEM.',
       meter_result_set: 'Показ змінено. Поправка {corr} залишилась, і далі всі заміри рахуються з нею.', meter_result_set_plain: 'Показ змінено. Поправки ще немає: вона з’явиться після уточнення.',
       meter_note_set_missing: 'Щоб просто змінювати показ без поправки, оновіть прошивку ESP (ESPHome Builder → Install).',
-      editor_meter: 'Лічильник у розділі «Енергія»', editor_meter_model: 'Модель', editor_meter_serial: 'Заводський номер', editor_meter_year: 'Рік випуску', editor_meter_hint: 'Лише написи на лицьовій панелі. Показ і поправка зберігаються в ESP.',
+      editor_meter: 'Лічильник у розділі «Енергія»', editor_meter_model: 'Модель', editor_meter_year: 'Рік випуску', editor_meter_hint: 'Лише написи на лицьовій панелі. Показ і поправка зберігаються в ESP.',
       chart_title: 'Детальний графік', energy_chart_title: 'Споживання електроенергії', cost_chart_title: 'Вартість електроенергії', energy_metric_group: 'Показати', energy_metric_energy: 'Енергія', energy_metric_cost: 'Вартість', energy_selected_interval: 'Вибраний інтервал', chart_period: 'Період графіків', since: 'Період', stats_title: 'Статистика', stats_start_label: 'Початок статистики',
       stats_hint: 'Оберіть дату й час: графіки та мінімум/максимум рахуватимуться від цього моменту. Без значення діють добові дані.', stats_shared_hint: 'Для синхронізації між пристроями потрібен helper input_text.grid_monitor_statistics_start.', stats_sync_saved: 'Збережено в Home Assistant; налаштування синхронізується між пристроями.', stats_sync_missing: 'Helper не знайдено: значення діє лише до перезавантаження. Створіть його кнопкою нижче або ввімкніть пакет.',
       stats_create_helper: 'Створити helper', stats_create_helper_confirm: 'Створити input_text.grid_monitor_statistics_start у Home Assistant? Потрібні права адміністратора. Після створення виберіть дату початку й натисніть «Застосувати».', stats_helper_created: 'Helper створено. Тепер виберіть дату початку статистики й натисніть «Застосувати», щоб зберегти її в Home Assistant.', stats_helper_error: 'Не вдалося створити helper. Переконайтеся, що ви ввійшли як адміністратор. Або створіть Text helper вручну в Settings → Devices & services → Helpers.',
@@ -312,7 +313,7 @@
       meter_dialog_first_hint: 'Enter the meter reading once, with tenths, as shown on the drum. From then on the ESP adds every PZEM measurement to it.',
       meter_result_set: 'Reading changed. The correction {corr} stays and all further measurements use it.', meter_result_set_plain: 'Reading changed. There is no correction yet: it appears after a refinement.',
       meter_note_set_missing: 'To change the reading without a correction, update the ESP firmware (ESPHome Builder → Install).',
-      editor_meter: 'Meter in the Energy section', editor_meter_model: 'Model', editor_meter_serial: 'Serial number', editor_meter_year: 'Year of manufacture', editor_meter_hint: 'Faceplate labels only. The reading and correction are stored on the ESP.',
+      editor_meter: 'Meter in the Energy section', editor_meter_model: 'Model', editor_meter_year: 'Year of manufacture', editor_meter_hint: 'Faceplate labels only. The reading and correction are stored on the ESP.',
       chart_title: 'Detailed chart', energy_chart_title: 'Electricity consumption', cost_chart_title: 'Electricity cost', energy_metric_group: 'Show', energy_metric_energy: 'Energy', energy_metric_cost: 'Cost', energy_selected_interval: 'Selected interval', chart_period: 'Chart period', since: 'Period', stats_title: 'Statistics', stats_start_label: 'Statistics start',
       stats_hint: 'Pick a date and time: charts and min/max will be calculated from that moment. Empty means daily values.', stats_shared_hint: 'To sync this setting across devices, the input_text.grid_monitor_statistics_start helper is required.', stats_sync_saved: 'Saved in Home Assistant; this setting syncs across devices.', stats_sync_missing: 'Helper not found: this setting lasts only until reload. Create it with the button below or enable the package.',
       stats_create_helper: 'Create helper', stats_create_helper_confirm: 'Create input_text.grid_monitor_statistics_start in Home Assistant? Administrator permissions are required. After creation, select the statistics start date and press Apply.', stats_helper_created: 'The helper was created. Select a statistics start date and press Apply to save it in Home Assistant.', stats_helper_error: 'Could not create the helper. Make sure you are signed in as a Home Assistant administrator, or create a Text helper manually under Settings → Devices & services → Helpers.',
@@ -911,7 +912,7 @@
         <details>
           <summary>${this._t('editor_meter')}</summary>
           <div class="custom-grid">
-            ${[['meter_model', 'editor_meter_model', METER_DEFAULTS.model], ['meter_serial', 'editor_meter_serial', METER_DEFAULTS.serial], ['meter_year', 'editor_meter_year', METER_DEFAULTS.year]].map(([key, label, placeholder]) => `
+            ${[['meter_model', 'editor_meter_model', METER_DEFAULTS.model], ['meter_year', 'editor_meter_year', METER_DEFAULTS.year]].map(([key, label, placeholder]) => `
               <div class="field" style="margin-bottom:8px">
                 <label style="font-size:0.75rem">${this._escape(this._t(label))}</label>
                 <input type="text" data-meter-config="${key}" value="${this._escape(this._config[key] || '')}" placeholder="${this._escape(placeholder)}">
@@ -1682,6 +1683,13 @@
         if (usable(aliasId)) return aliasId;
       }
       if (plan.requested && states?.[plan.requested]) return plan.requested;
+      // No usable state yet (for example `unknown` after a reboot): keep an entity that exists, so its unit and
+      // history stay available, instead of a candidate ID that is not in Home Assistant at all.
+      if (!plan.requested) {
+        for (const entityId of [plan.candidate, ...plan.aliasIds]) {
+          if (states?.[entityId]) return entityId;
+        }
+      }
       return plan.requested || plan.candidate;
     }
     _state(key) { return this._hass?.states?.[this._entity(key)] || null; }
@@ -6082,7 +6090,19 @@
 
     _meterLabels() {
       const value = (key) => String(this._config?.[`meter_${key}`] || METER_DEFAULTS[key]).trim();
-      return { brand: value('brand'), model: value('model'), serial: value('serial'), year: value('year') };
+      return { model: value('model'), year: value('year'), version: this._meterRepositoryVersion() };
+    }
+
+    // The installed card version from the HACS update entity of this repository; empty when HACS does not report it.
+    _meterRepositoryVersion() {
+      const states = this._hass?.states || {};
+      for (const [entityId, state] of Object.entries(states)) {
+        if (!entityId.startsWith('update.')) continue;
+        if (!String(state?.attributes?.release_url || '').toLowerCase().includes(METER_REPOSITORY.toLowerCase())) continue;
+        const version = String(state.attributes.installed_version || '').trim();
+        if (version) return version;
+      }
+      return '';
     }
 
     // Fits a faceplate label into a width: long custom names are squeezed instead of running over the next label.
@@ -6095,6 +6115,7 @@
       const labels = this._meterLabels();
       const e = (text) => this._escape(text);
       const ribs = (x1, x2, y1, y2, step) => Array.from({ length: Math.floor((y2 - y1) / step) + 1 }, (_, i) => `<line x1="${x1}" x2="${x2}" y1="${y1 + i * step}" y2="${y1 + i * step}"/>`).join('');
+      const cols = (x1, x2, y1, y2, step) => Array.from({ length: Math.floor((x2 - x1) / step) + 1 }, (_, i) => `<line x1="${x1 + i * step}" x2="${x1 + i * step}" y1="${y1}" y2="${y2}"/>`).join('');
       const year = labels.year ? `${e(labels.year)} р.` : '';
       // Twisted sealing wire: a copper strand with a white strand wound around it.
       const wire = (d) => `<path d="${d}" stroke="#8c3b17" stroke-width="7"/><path d="${d}" stroke="#d56a33" stroke-width="4.5"/><path d="${d}" stroke="#f1e6da" stroke-width="3.4" stroke-dasharray="6 7"/>`;
@@ -6118,6 +6139,7 @@
           <linearGradient id="mtGlass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fb6ff" stop-opacity=".42"/><stop offset=".5" stop-color="#3f79c8" stop-opacity=".26"/><stop offset="1" stop-color="#1c4a8c" stop-opacity=".4"/></linearGradient>
           <linearGradient id="mtGlassEdge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfe6ff"/><stop offset=".5" stop-color="#5aa2ff"/><stop offset="1" stop-color="#a9d2ff"/></linearGradient>
           <linearGradient id="mtStrip" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9aa6b3"/><stop offset=".3" stop-color="#d3dae2"/><stop offset=".7" stop-color="#c3cbd4"/><stop offset="1" stop-color="#8d99a6"/></linearGradient>
+          <linearGradient id="mtFrame" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9d1da"/><stop offset=".45" stop-color="#aeb8c3"/><stop offset="1" stop-color="#8996a4"/></linearGradient>
           <linearGradient id="mtBevel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f6f9"/><stop offset=".5" stop-color="#c6ced7"/><stop offset="1" stop-color="#97a2ae"/></linearGradient>
           <linearGradient id="mtDrum" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#050506"/><stop offset=".5" stop-color="#1d1f23"/><stop offset="1" stop-color="#050506"/></linearGradient>
           <linearGradient id="mtCylinder" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".9"/><stop offset=".24" stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".07"/><stop offset=".76" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".9"/></linearGradient>
@@ -6137,18 +6159,18 @@
         <g class="meter-housing">
           <rect x="440" y="60" width="1540" height="1130" rx="66" fill="url(#mtGlass)" stroke="url(#mtGlassEdge)" stroke-width="6"/>
           <rect x="454" y="74" width="1512" height="1102" rx="56" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2.5"/>
-          <rect x="470" y="104" width="1480" height="1042" rx="40" fill="#5f7187" fill-opacity=".55" stroke="#9cc4f0" stroke-opacity=".45" stroke-width="2"/>
-          <rect x="484" y="132" width="96" height="986" rx="14" fill="url(#mtStrip)" stroke="#6f7c8a" stroke-width="2"/><rect x="1840" y="132" width="96" height="986" rx="14" fill="url(#mtStrip)" stroke="#6f7c8a" stroke-width="2"/>
-          <g stroke="#5c6875" stroke-width="2.6" stroke-opacity=".8">${ribs(488, 576, 146, 1106, 10)}${ribs(1844, 1932, 146, 1106, 10)}</g>
-          <g stroke="#fff" stroke-width="1.6" stroke-opacity=".55">${ribs(488, 576, 149, 1106, 10)}${ribs(1844, 1932, 149, 1106, 10)}</g>
+          <rect x="466" y="80" width="1488" height="1090" rx="46" fill="#5f7187" fill-opacity=".55" stroke="#9cc4f0" stroke-opacity=".45" stroke-width="2"/>
+          <rect x="482" y="94" width="1456" height="1062" rx="40" fill="url(#mtFrame)" stroke="#6f7c8a" stroke-width="2"/>
+          <rect x="484" y="96" width="1452" height="1058" rx="38" fill="url(#mtStrip)" opacity=".55"/>
+          <g stroke="#5c6875" stroke-width="2.6" stroke-opacity=".8">${ribs(488, 576, 146, 1106, 10)}${ribs(1844, 1932, 146, 1106, 10)}${cols(640, 1780, 100, 128, 10)}${cols(640, 1780, 1126, 1150, 10)}</g>
+          <g stroke="#fff" stroke-width="1.6" stroke-opacity=".55">${ribs(488, 576, 149, 1106, 10)}${ribs(1844, 1932, 149, 1106, 10)}${cols(643, 1780, 100, 128, 10)}${cols(643, 1780, 1126, 1150, 10)}</g>
           <rect x="584" y="134" width="1252" height="986" rx="82" fill="url(#mtBevel)" stroke="#8e9aa6" stroke-width="2.5"/>
           <rect x="598" y="148" width="1224" height="958" rx="70" fill="url(#mtSteel)" stroke="#8b9299" stroke-width="2.5"/>
           <rect x="598" y="148" width="1224" height="958" rx="70" fill="url(#mtBrushed)"/>
           <rect x="598" y="148" width="1224" height="958" rx="70" fill="url(#mtSheen)" opacity=".7"/>
         </g>
         <g class="meter-text" fill="#1b1f24">
-          <text x="666" y="248" font-size="64" font-weight="900" letter-spacing="-3"${this._meterFitText(labels.brand, 64, 112, 0.62)}>${e(labels.brand)}</text><text x="786" y="248" font-size="16" font-weight="700">®</text>
-          <text x="834" y="262" font-size="56" font-weight="800"${this._meterFitText(labels.model, 56, 360, 0.6)}>${e(labels.model)}</text>
+          <text x="666" y="258" font-size="64" font-weight="900" letter-spacing="-1"${this._meterFitText(labels.model, 64, 860, 0.62)}>${e(labels.model)}</text>
         </g>
         <a href="${METER_QR_URL}" target="_blank" rel="noopener noreferrer" class="meter-qr"><title>${e(METER_QR_URL)}</title>
           <path transform="translate(1602 172) scale(${(150 / METER_QR_SIZE).toFixed(4)})" d="${METER_QR_PATH}" fill="#14181d"/></a>
@@ -6158,14 +6180,14 @@
         <rect x="658" y="318" width="618" height="144" rx="4" fill="url(#mtGlare)"/>
         <text class="meter-text" x="1138" y="486" font-size="44" font-weight="800" fill="#16191d">,</text>
         <text class="meter-text" x="1400" y="426" font-size="66" font-weight="500" fill="#1b1f24">kW·h</text>
-        <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="672" y="536" font-size="42">220 V</text><text x="845" y="540" font-size="42">5(60) A</text><text x="1048" y="544" font-size="42">50 Hz</text><text x="678" y="634" font-size="42">ГОСТ 30207</text></g>
+        <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="672" y="540" font-size="42">220 V</text><text x="845" y="540" font-size="42">5(60) A</text><text x="1048" y="540" font-size="42">50 Hz</text><text x="678" y="634" font-size="42">ГОСТ 30207</text></g>
         <g class="meter-marks" fill="none" stroke="#1b1f24" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
           <circle cx="986" cy="620" r="27"/><text x="986" y="633" font-size="36" font-weight="500" text-anchor="middle" fill="#1b1f24" stroke="none">1</text>
           <circle cx="1046" cy="598" r="8"/><path d="M1046 606v28"/><circle cx="1046" cy="642" r="8"/>
           <rect x="1086" y="592" width="56" height="56"/><rect x="1097" y="603" width="34" height="34"/>
           <path d="M1210 588c5 0 8 13 12 16s17 1 19 6-10 12-11 17 6 18 2 21-16-4-22-4-17 8-21 5 2-17 0-21-14-11-12-16 15-3 19-6 9-18 14-18z"/><text x="1210" y="634" font-size="28" font-weight="600" text-anchor="middle" fill="#1b1f24" stroke="none">4</text>
           <circle cx="1302" cy="620" r="28"/><path d="M1318 608a19 17 0 1 0 0 24" stroke-width="10"/><ellipse cx="1300" cy="620" rx="9" ry="6" fill="#1b1f24" stroke="none"/>
-          <path d="M1371 611a24 24 0 1 0 31 -9"/><path d="M1371 611l-1 -11M1371 611l10 -4"/><path d="M1381 630a10 10 0 1 1 15 -9"/><path d="M1410 618c6 -14 26 -20 34 -10s-2 22 -12 26c-10 3 -18 -4 -22 -16z"/>
+          <path d="M1392.0 618.0L1392.4 617.8L1392.9 617.6L1393.4 617.6L1394.0 617.6L1394.6 617.7L1395.1 617.9L1395.7 618.2L1396.3 618.5L1396.8 619.0L1397.2 619.6L1397.6 620.3L1397.9 621.0L1398.1 621.8L1398.1 622.6L1398.1 623.5L1397.9 624.4L1397.6 625.3L1397.2 626.2L1396.6 627.0L1395.9 627.7L1395.1 628.4L1394.1 629.0L1393.1 629.4L1392.0 629.8L1390.8 629.9L1389.6 629.9L1388.4 629.7L1387.1 629.4L1385.9 628.9L1384.8 628.2L1383.7 627.3L1382.8 626.3L1381.9 625.2L1381.2 623.9L1380.7 622.5L1380.4 621.0L1380.2 619.5L1380.3 617.9L1380.6 616.3L1381.1 614.7L1381.8 613.2L1382.8 611.8L1383.9 610.4L1385.2 609.3L1386.7 608.3L1388.4 607.5L1390.1 606.9L1392.0 606.5L1393.9 606.4L1395.9 606.5L1397.8 606.9L1399.7 607.6L1401.6 608.5L1403.3 609.7L1404.8 611.2L1406.2 612.8L1407.4 614.6L1408.3 616.6L1409.0 618.8L1409.4 621.0L1409.5 623.3L1409.2 625.6L1408.7 627.9L1407.9 630.2L1406.7 632.3L1405.3 634.3L1403.6 636.1L1401.6 637.7L1399.5 639.0L1397.1 640.1L1394.6 640.8L1392.0 641.2L1389.3 641.3L1386.6 641.0L1384.0 640.4L1381.4 639.4L1378.9 638.0L1376.7 636.3L1374.6 634.3L1372.8 632.1L1371.3 629.6L1370.1 626.9L1369.3 624.0L1368.9 621.0L1368.8 618.0L1369.2 614.9L1370.0 611.9L1371.1 609.0L1372.7 606.2L1374.6 603.6L1376.9 601.3L1379.5 599.3L1382.3 597.6L1385.4 596.3L1388.6 595.5L1392.0 595.0"/>
         </g>
         <g stroke="#b9bec3" stroke-width="2" stroke-opacity=".8"><line x1="1620" x2="1622" y1="598" y2="664"/><line x1="1690" x2="1692" y1="592" y2="664"/></g>
         ${lamp(1548, false)}${lamp(1618, false)}${lamp(1688, true)}
@@ -6175,7 +6197,7 @@
         <g fill="none" stroke="#1b1f24" stroke-width="3"><path d="M1395 752H1522V716"/><path d="M1395 822H1590V716"/><path d="M1392 892H1658V716"/></g>
         <g fill="#14181d">${this._meterBarcode()}</g>
         <rect x="645" y="850" width="555" height="50" fill="#cfd2d5"/>
-        <text class="meter-text" x="735" y="887" font-size="30" font-weight="500" fill="#1b1f24">№ ${e(labels.serial)}</text>
+        <text class="meter-text" x="668" y="887" font-size="30" font-weight="500" fill="#1b1f24"${this._meterFitText(labels.version ? `v${labels.version}` : '', 30, 270, 0.56)}>${labels.version ? `v${e(labels.version)}` : ''}</text>
         <text class="meter-text" x="960" y="888" font-size="35" font-weight="600" fill="#1b1f24">${year}</text>
         <g class="meter-text" fill="#1b1f24" font-weight="600" font-size="35"><text x="680" y="1016">Вироблено в Україні</text><text x="1756" y="1012" text-anchor="end">Made in Ukraine</text></g>
         <path d="M600 260c160-120 420-150 640-112" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="40"/>
@@ -6185,10 +6207,9 @@
     }
 
     _meterHeaderHtml() {
-      const labels = this._meterLabels();
       return `<div class="meter-header">
           <span class="meter-header-icon" aria-hidden="true">${this._svg('bolt')}</span>
-          <div class="meter-header-text"><h3>${this._escape(this._t('meter_heading'))}</h3><small>${this._escape(`${labels.brand} ${labels.model}`.trim())}</small></div>
+          <div class="meter-header-text"><h3>${this._escape(this._t('meter_heading'))}</h3></div>
           <div class="connection unknown" data-role="meter-connection"><span class="meter-online"><span class="dot"></span><strong></strong></span><small data-role="meter-updated"></small></div>
         </div>`;
     }
