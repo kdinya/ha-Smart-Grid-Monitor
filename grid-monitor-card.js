@@ -111,6 +111,9 @@
   const METER_LED_MAX_HZ = 8;
   const METER_LED_MAX_PERIOD_S = 20;
   const METER_INTEGER_DRUMS = 6;
+  // The drums roll between two readings for the time between them, within these limits.
+  const METER_ROLL_MIN_MS = 1200;
+  const METER_ROLL_MAX_MS = 12000;
   // Faceplate labels of the real meter; each can be overridden in the card options.
   const METER_DEFAULTS = { model: 'KDinya Lab', year: '2026' };
   const METER_REPOSITORY = 'kdinya/ha-Smart-Grid-Monitor';
@@ -128,6 +131,9 @@
   const METER_DRUM_WIDTH = 64;
   const METER_RED_X = 1162;
   const METER_RED_WIDTH = 88;
+  // The register window is drawn at its reference size and scaled up as a whole; the LEDs with their labels sit further right.
+  const METER_REGISTER_SCALE = 1.16;
+  const METER_LED_SHIFT = 50;
   // Last valid meter readings per ESPHome prefix, shared by every card on the page: a lost PZEM link shows them
   // instead of blanks or zeros. After a page reload they are read back from Home Assistant's history.
   const METER_LAST = new Map();
@@ -192,9 +198,9 @@
       voltage: 'Напруга мережі', sag_state: 'Просідання', swell_state: 'Перенапруга', current: 'Струм', power: 'Потужність', frequency: 'Частота', pf: 'Коеф. потужності', normal: 'Норма', alarm: 'Поза нормою',
       meter_heading: 'Лічильник електроенергії', meter_unit: 'кВт·год',
       meter_tile_voltage: 'Напруга', meter_tile_current: 'Струм', meter_tile_power: 'Потужність',
-      meter_gear: 'Звірити з реальним лічильником', meter_updated: 'Оновлено',
+      meter_gear: 'Звірити з реальним лічильником', meter_updated: 'Оновлено', meter_live: 'Дані наживо', meter_esp_offline: 'ESP офлайн', meter_last_data: 'Останні дані', meter_status_hint: 'Чи надходять зараз вимірювання з PZEM через ESP. Без даних напруга, струм і потужність показані прочерками, а табло тримає останній показ.',
       meter_note_ok: 'Показ звірено {date}. Поправка до PZEM: {corr}.', meter_note_not_calibrated: 'Показ ще не звірено: на барабані показ PZEM. Натисніть шестерню й введіть показ реального лічильника.',
-      meter_note_waiting: 'Очікуємо дані PZEM…', meter_note_stale: 'Немає зв’язку з PZEM: показано останні дані ({time}).',
+      meter_note_waiting: 'Очікуємо дані PZEM…', meter_note_stale: 'Немає даних з PZEM: на табло останній показ ({time}).',
       meter_note_package: 'Прошивка ESP ще без звірки лічильника: в ESPHome Builder натисніть Install для Grid Monitor. До того на барабані показ PZEM.',
       meter_dialog_title: 'Звірка з реальним лічильником', meter_dialog_hint: 'Введіть показ лічильника в кВт·год так, як на барабані, з десятими. Поправку розрахує й збереже ESP.',
       meter_dialog_window: 'Накопичено для поправки', meter_dialog_offline: 'ESP зараз недоступна: звірку можна зберегти, коли вона буде в мережі.',
@@ -291,9 +297,9 @@
       voltage: 'Grid voltage', sag_state: 'Sag', swell_state: 'Swell', current: 'Current', power: 'Power', frequency: 'Frequency', pf: 'Power factor', normal: 'Normal', alarm: 'Out of range',
       meter_heading: 'Electricity meter', meter_unit: 'kWh',
       meter_tile_voltage: 'Voltage', meter_tile_current: 'Current', meter_tile_power: 'Power',
-      meter_gear: 'Verify against the real meter', meter_updated: 'Updated',
+      meter_gear: 'Verify against the real meter', meter_updated: 'Updated', meter_live: 'Live data', meter_esp_offline: 'ESP offline', meter_last_data: 'Last data', meter_status_hint: 'Whether PZEM measurements are arriving through the ESP right now. Without data voltage, current and power show dashes and the register keeps the last reading.',
       meter_note_ok: 'Reading verified {date}. Correction to PZEM: {corr}.', meter_note_not_calibrated: 'The reading is not verified yet: the drum shows the PZEM total. Press the gear and enter your real meter reading.',
-      meter_note_waiting: 'Waiting for PZEM data…', meter_note_stale: 'No connection to PZEM: showing the last data ({time}).',
+      meter_note_waiting: 'Waiting for PZEM data…', meter_note_stale: 'No PZEM data: the register shows the last reading ({time}).',
       meter_note_package: 'The ESP firmware has no meter verification yet: press Install for Grid Monitor in ESPHome Builder. Until then the drum shows the PZEM total.',
       meter_dialog_title: 'Verify against the real meter', meter_dialog_hint: 'Enter the meter reading in kWh as shown on the drum, with tenths. The ESP calculates and stores the correction.',
       meter_dialog_window: 'Counted for the correction', meter_dialog_offline: 'The ESP is offline: the verification can be saved once it is back online.',
@@ -5935,12 +5941,12 @@
       if (changed) last.at = Date.now();
     }
 
-    // After a page reload during an outage nothing is in memory yet: take the last valid values from Home Assistant,
+    // After a page reload during an outage nothing is in memory yet: take the last valid register reading from Home Assistant,
     // first from the raw history of the last two hours, then from the hourly long-term statistics of the last 30 days.
     async _loadMeterLastFromHistory() {
       const hass = this._hass;
       if (this._meterHistoryRequested || !hass) return;
-      const wanted = ['voltage', 'current', 'power', 'meter_reading', 'energy_total'].map((key) => [key, this._entity(key)]).filter(([, id]) => id);
+      const wanted = ['meter_reading', 'energy_total'].map((key) => [key, this._entity(key)]).filter(([, id]) => id);
       if (!wanted.length) return;
       this._meterHistoryRequested = true;
       const found = {};
@@ -5982,7 +5988,6 @@
       }
       const last = this._meterLast();
       const apply = {};
-      ['voltage', 'current', 'power'].forEach((key) => { if (found[key] && typeof last[key] !== 'number') apply[key] = found[key].value; });
       if (typeof last.drum !== 'number') {
         const reading = found.meter_reading && found.meter_reading.value > 0 ? found.meter_reading : null;
         const pick = reading || found.energy_total;
@@ -6001,28 +6006,22 @@
       return mains !== 'off' && mains !== 'unavailable';
     }
 
-    // Voltage, current and power under the meter: live while PZEM answers, otherwise the last values it sent.
+    // Voltage, current and power under the meter are live only: without PZEM data they show a dash, never old numbers.
     _meterReading(key) {
       const live = this._meterPzemLive() ? this._num(key) : null;
-      if (live !== null) {
-        const unit = this._unit(key);
-        this._meterRemember(unit ? { [key]: live, [`${key}_unit`]: unit } : { [key]: live });
-        return { value: live, stale: false };
-      }
-      const last = this._meterLast()[key];
-      return { value: typeof last === 'number' && Number.isFinite(last) ? last : null, stale: true };
+      return { value: live, stale: live === null };
     }
 
     _meterTileText(key, digits) {
       const { value } = this._meterReading(key);
       if (value === null) return '—';
       const fallback = { voltage: 'V', current: 'A', power: 'W' }[key];
-      const unit = this._unit(key) || this._meterLast()[`${key}_unit`] || (this._lang() === 'uk' ? ({ V: 'В', A: 'А', W: 'Вт' })[fallback] : fallback);
+      const unit = this._unit(key) || (this._lang() === 'uk' ? ({ V: 'В', A: 'А', W: 'Вт' })[fallback] : fallback);
       return `${value.toLocaleString(this._locale(), { maximumFractionDigits: digits })} ${unit}`;
     }
 
     _meterStale() {
-      return this._meterValue().stale || ['voltage', 'current', 'power'].some((key) => this._meterReading(key).stale);
+      return this._meterValue().stale || !this._meterPzemLive();
     }
 
     _meterStaleTime() {
@@ -6119,8 +6118,20 @@
       const year = labels.year ? `${e(labels.year)} р.` : '';
       // Twisted sealing wire: a copper strand with a white strand wound around it.
       const wire = (d) => `<path d="${d}" stroke="#8c3b17" stroke-width="7"/><path d="${d}" stroke="#d56a33" stroke-width="4.5"/><path d="${d}" stroke="#f1e6da" stroke-width="3.4" stroke-dasharray="6 7"/>`;
-      const screw = (cx, cy, r) => `<circle cx="${cx}" cy="${cy}" r="${r + 9}" fill="url(#mtBrassRing)" stroke="#5a420f" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#mtBrass)" stroke="#4b360a" stroke-width="2"/>
-          <path d="M${cx - r + 6} ${cy}h${2 * r - 12}M${cx} ${cy - r + 6}v${2 * r - 12}" stroke="#3d2a07" stroke-width="5" stroke-linecap="round"/><circle cx="${cx - r * 0.35}" cy="${cy - r * 0.4}" r="${r * 0.22}" fill="#fff6d2" opacity=".55"/>`;
+      // A brass sealing screw: cast shadow, pressed washer, domed head with a bevelled slot and the drilled hole for the wire.
+      const screw = (cx, cy, r) => `<ellipse cx="${cx + 4}" cy="${cy + 7}" rx="${r + 13}" ry="${r + 11}" fill="#000" opacity=".3"/>
+          <circle cx="${cx}" cy="${cy}" r="${r + 11}" fill="url(#mtWasher)" stroke="#3d2b08" stroke-width="1.6"/>
+          <circle cx="${cx}" cy="${cy}" r="${r + 7}" fill="none" stroke="url(#mtRimDark)" stroke-width="2.4"/>
+          <circle cx="${cx + 1.5}" cy="${cy + 2.5}" r="${r + 1}" fill="#2a1d04" opacity=".55"/>
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#mtScrewHead)"/>
+          <circle cx="${cx}" cy="${cy}" r="${r - 1.5}" fill="none" stroke="url(#mtScrewRim)" stroke-width="3"/>
+          <g transform="rotate(-32 ${cx} ${cy})">
+            <rect x="${cx - r + 4}" y="${cy - 5.5}" width="${2 * r - 8}" height="11" rx="2.5" fill="url(#mtSlot)"/>
+            <path d="M${cx - r + 6} ${cy - 5.2}h${2 * r - 12}" stroke="#0b0701" stroke-width="2" opacity=".8"/>
+            <path d="M${cx - r + 6} ${cy + 6.4}h${2 * r - 12}" stroke="#fff3c4" stroke-width="1.6" opacity=".75"/>
+          </g>
+          <circle cx="${cx + r * 0.5}" cy="${cy + r * 0.42}" r="5.5" fill="#140d02" stroke="#f6e3a4" stroke-opacity=".6" stroke-width="1.2"/>
+          <ellipse cx="${cx - r * 0.38}" cy="${cy - r * 0.46}" rx="${r * 0.36}" ry="${r * 0.2}" transform="rotate(-35 ${cx - r * 0.38} ${cy - r * 0.46})" fill="#fffbe6" opacity=".7"/>`;
       const lamp = (cx, red) => `<circle cx="${cx}" cy="690" r="30" fill="url(#mtLedRing)" stroke="#6f767d" stroke-width="2"/>
           <ellipse cx="${cx}" cy="690" rx="24" ry="21" fill="${red ? 'url(#mtLedLens)' : 'url(#mtLamp)'}" stroke="${red ? '#5a1416' : '#8b9096'}" stroke-width="1.6"/>
           ${red ? '' : `<ellipse cx="${cx}" cy="690" rx="24" ry="21" fill="url(#mtMesh)"/>`}`;
@@ -6146,6 +6157,12 @@
           <linearGradient id="mtRed" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#5e0c10"/><stop offset=".45" stop-color="#9d1b22"/><stop offset="1" stop-color="#5e0c10"/></linearGradient>
           <linearGradient id="mtGlare" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".3" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
           <radialGradient id="mtBrass" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff1bf"/><stop offset=".45" stop-color="#cfa03d"/><stop offset="1" stop-color="#6b4a0b"/></radialGradient>
+          <radialGradient id="mtScrewHead" cx=".36" cy=".3" r=".78"><stop offset="0" stop-color="#fff6d4"/><stop offset=".3" stop-color="#e7c165"/><stop offset=".7" stop-color="#a5781f"/><stop offset="1" stop-color="#57390a"/></radialGradient>
+          <radialGradient id="mtWasher" cx=".4" cy=".34" r=".8"><stop offset="0" stop-color="#f4e7bd"/><stop offset=".5" stop-color="#c29c4a"/><stop offset=".85" stop-color="#7a5a1a"/><stop offset="1" stop-color="#43300a"/></radialGradient>
+          <linearGradient id="mtScrewRim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3c4" stop-opacity=".95"/><stop offset=".5" stop-color="#c79a3a" stop-opacity=".2"/><stop offset="1" stop-color="#3d2906" stop-opacity=".9"/></linearGradient>
+          <linearGradient id="mtSlot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c0801"/><stop offset=".55" stop-color="#3a2806"/><stop offset="1" stop-color="#6b4c12"/></linearGradient>
+          <linearGradient id="mtRimLight" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#dcecff" stop-opacity=".35"/><stop offset=".7" stop-color="#0b1a30" stop-opacity=".35"/><stop offset="1" stop-color="#050d1a" stop-opacity=".9"/></linearGradient>
+          <linearGradient id="mtRimDark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050d1a" stop-opacity=".75"/><stop offset=".5" stop-color="#050d1a" stop-opacity=".15"/><stop offset="1" stop-color="#fff" stop-opacity=".8"/></linearGradient>
           <radialGradient id="mtBrassRing" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#efe2b8"/><stop offset=".6" stop-color="#a98a46"/><stop offset="1" stop-color="#5a4313"/></radialGradient>
           <radialGradient id="mtLead" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#cfd3d8"/><stop offset=".55" stop-color="#7d858e"/><stop offset="1" stop-color="#3b4249"/></radialGradient>
           <radialGradient id="mtLamp" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#fbf8f1"/><stop offset=".6" stop-color="#ddd6c8"/><stop offset="1" stop-color="#a9a294"/></radialGradient>
@@ -6157,14 +6174,21 @@
           <pattern id="mtMesh" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 3h6M3 0v6" stroke="#9a9284" stroke-opacity=".45" stroke-width="1"/></pattern>
         </defs>
         <g class="meter-housing">
+          <rect x="462" y="96" width="1540" height="1122" rx="70" fill="#000" opacity=".22"/>
+          <rect x="450" y="78" width="1540" height="1126" rx="68" fill="#000" opacity=".32"/>
           <rect x="440" y="60" width="1540" height="1130" rx="66" fill="url(#mtGlass)" stroke="url(#mtGlassEdge)" stroke-width="6"/>
+          <rect x="444" y="64" width="1532" height="1122" rx="62" fill="none" stroke="url(#mtRimLight)" stroke-width="9"/>
+          <rect x="459" y="79" width="1502" height="1092" rx="50" fill="none" stroke="url(#mtRimDark)" stroke-width="4"/>
           <rect x="454" y="74" width="1512" height="1102" rx="56" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2.5"/>
           <rect x="466" y="80" width="1488" height="1090" rx="46" fill="#5f7187" fill-opacity=".55" stroke="#9cc4f0" stroke-opacity=".45" stroke-width="2"/>
           <rect x="482" y="94" width="1456" height="1062" rx="40" fill="url(#mtFrame)" stroke="#6f7c8a" stroke-width="2"/>
+          <rect x="485" y="97" width="1450" height="1056" rx="37" fill="none" stroke="url(#mtRimLight)" stroke-width="5" opacity=".8"/>
           <rect x="484" y="96" width="1452" height="1058" rx="38" fill="url(#mtStrip)" opacity=".55"/>
           <g stroke="#5c6875" stroke-width="2.6" stroke-opacity=".8">${ribs(488, 576, 146, 1106, 10)}${ribs(1844, 1932, 146, 1106, 10)}${cols(640, 1780, 100, 128, 10)}${cols(640, 1780, 1126, 1150, 10)}</g>
           <g stroke="#fff" stroke-width="1.6" stroke-opacity=".55">${ribs(488, 576, 149, 1106, 10)}${ribs(1844, 1932, 149, 1106, 10)}${cols(643, 1780, 100, 128, 10)}${cols(643, 1780, 1126, 1150, 10)}</g>
+          <rect x="590" y="142" width="1252" height="986" rx="82" fill="#1b2530" opacity=".35"/>
           <rect x="584" y="134" width="1252" height="986" rx="82" fill="url(#mtBevel)" stroke="#8e9aa6" stroke-width="2.5"/>
+          <rect x="587" y="137" width="1246" height="980" rx="79" fill="none" stroke="url(#mtRimLight)" stroke-width="4" opacity=".7"/>
           <rect x="598" y="148" width="1224" height="958" rx="70" fill="url(#mtSteel)" stroke="#8b9299" stroke-width="2.5"/>
           <rect x="598" y="148" width="1224" height="958" rx="70" fill="url(#mtBrushed)"/>
           <rect x="598" y="148" width="1224" height="958" rx="70" fill="url(#mtSheen)" opacity=".7"/>
@@ -6174,13 +6198,15 @@
         </g>
         <a href="${METER_QR_URL}" target="_blank" rel="noopener noreferrer" class="meter-qr"><title>${e(METER_QR_URL)}</title>
           <path transform="translate(1602 172) scale(${(150 / METER_QR_SIZE).toFixed(4)})" d="${METER_QR_PATH}" fill="#14181d"/></a>
+        <g class="meter-register" transform="translate(652 302) scale(${METER_REGISTER_SCALE}) translate(-658 -318)">
         <rect x="658" y="318" width="490" height="144" rx="4" fill="#0d0e10" stroke="#2a2d31" stroke-width="3"/>
         <path d="M1148 330h128v128h-128z" fill="#0d0e10" stroke="#2a2d31" stroke-width="3"/>
         <g class="meter-drums">${this._meterDrumsSvg(positions)}</g>
         <rect x="658" y="318" width="618" height="144" rx="4" fill="url(#mtGlare)"/>
         <text class="meter-text" x="1138" y="486" font-size="44" font-weight="800" fill="#16191d">,</text>
-        <text class="meter-text" x="1400" y="426" font-size="66" font-weight="500" fill="#1b1f24">kW·h</text>
-        <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="672" y="540" font-size="42">220 V</text><text x="845" y="540" font-size="42">5(60) A</text><text x="1048" y="540" font-size="42">50 Hz</text><text x="678" y="634" font-size="42">ГОСТ 30207</text></g>
+        </g>
+        <text class="meter-text" x="1404" y="418" font-size="66" font-weight="500" fill="#1b1f24">kW·h</text>
+        <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="672" y="556" font-size="42">220 V</text><text x="845" y="556" font-size="42">5(60) A</text><text x="1048" y="556" font-size="42">50 Hz</text><text x="678" y="634" font-size="42">ГОСТ 30207</text></g>
         <g class="meter-marks" fill="none" stroke="#1b1f24" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
           <circle cx="986" cy="620" r="27"/><text x="986" y="633" font-size="36" font-weight="500" text-anchor="middle" fill="#1b1f24" stroke="none">1</text>
           <circle cx="1046" cy="598" r="8"/><path d="M1046 606v28"/><circle cx="1046" cy="642" r="8"/>
@@ -6189,12 +6215,14 @@
           <circle cx="1302" cy="620" r="28"/><path d="M1318 608a19 17 0 1 0 0 24" stroke-width="10"/><ellipse cx="1300" cy="620" rx="9" ry="6" fill="#1b1f24" stroke="none"/>
           <path d="M1392.0 618.0L1392.4 617.8L1392.9 617.6L1393.4 617.6L1394.0 617.6L1394.6 617.7L1395.1 617.9L1395.7 618.2L1396.3 618.5L1396.8 619.0L1397.2 619.6L1397.6 620.3L1397.9 621.0L1398.1 621.8L1398.1 622.6L1398.1 623.5L1397.9 624.4L1397.6 625.3L1397.2 626.2L1396.6 627.0L1395.9 627.7L1395.1 628.4L1394.1 629.0L1393.1 629.4L1392.0 629.8L1390.8 629.9L1389.6 629.9L1388.4 629.7L1387.1 629.4L1385.9 628.9L1384.8 628.2L1383.7 627.3L1382.8 626.3L1381.9 625.2L1381.2 623.9L1380.7 622.5L1380.4 621.0L1380.2 619.5L1380.3 617.9L1380.6 616.3L1381.1 614.7L1381.8 613.2L1382.8 611.8L1383.9 610.4L1385.2 609.3L1386.7 608.3L1388.4 607.5L1390.1 606.9L1392.0 606.5L1393.9 606.4L1395.9 606.5L1397.8 606.9L1399.7 607.6L1401.6 608.5L1403.3 609.7L1404.8 611.2L1406.2 612.8L1407.4 614.6L1408.3 616.6L1409.0 618.8L1409.4 621.0L1409.5 623.3L1409.2 625.6L1408.7 627.9L1407.9 630.2L1406.7 632.3L1405.3 634.3L1403.6 636.1L1401.6 637.7L1399.5 639.0L1397.1 640.1L1394.6 640.8L1392.0 641.2L1389.3 641.3L1386.6 641.0L1384.0 640.4L1381.4 639.4L1378.9 638.0L1376.7 636.3L1374.6 634.3L1372.8 632.1L1371.3 629.6L1370.1 626.9L1369.3 624.0L1368.9 621.0L1368.8 618.0L1369.2 614.9L1370.0 611.9L1371.1 609.0L1372.7 606.2L1374.6 603.6L1376.9 601.3L1379.5 599.3L1382.3 597.6L1385.4 596.3L1388.6 595.5L1392.0 595.0"/>
         </g>
+        <g class="meter-leds" transform="translate(${METER_LED_SHIFT} 0)">
         <g stroke="#b9bec3" stroke-width="2" stroke-opacity=".8"><line x1="1620" x2="1622" y1="598" y2="664"/><line x1="1690" x2="1692" y1="592" y2="664"/></g>
         ${lamp(1548, false)}${lamp(1618, false)}${lamp(1688, true)}
         <circle cx="1688" cy="690" r="58" fill="url(#mtLedHalo)" class="meter-led-light" data-role="meter-led-halo"/>
         <ellipse cx="1688" cy="690" rx="21" ry="18" fill="url(#mtLedLight)" class="meter-led-light" data-role="meter-led"/>
         <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="1398" y="742" font-size="36">Земля</text><text x="1395" y="808" font-size="36">Реверс</text><text x="1392" y="878" font-size="35">6400 imp/kW·h</text></g>
         <g fill="none" stroke="#1b1f24" stroke-width="3"><path d="M1395 752H1522V716"/><path d="M1395 822H1590V716"/><path d="M1392 892H1658V716"/></g>
+        </g>
         <g fill="#14181d">${this._meterBarcode()}</g>
         <rect x="645" y="850" width="555" height="50" fill="#cfd2d5"/>
         <text class="meter-text" x="668" y="887" font-size="30" font-weight="500" fill="#1b1f24"${this._meterFitText(labels.version ? `v${labels.version}` : '', 30, 270, 0.56)}>${labels.version ? `v${e(labels.version)}` : ''}</text>
@@ -6210,7 +6238,7 @@
       return `<div class="meter-header">
           <span class="meter-header-icon" aria-hidden="true">${this._svg('bolt')}</span>
           <div class="meter-header-text"><h3>${this._escape(this._t('meter_heading'))}</h3></div>
-          <div class="connection unknown" data-role="meter-connection"><span class="meter-online"><span class="dot"></span><strong></strong></span><small data-role="meter-updated"></small></div>
+          <div class="connection unknown" data-role="meter-connection" title="${this._escape(this._t('meter_status_hint'))}"><span class="meter-online"><span class="dot"></span><strong></strong></span><small data-role="meter-updated"></small></div>
         </div>`;
     }
 
@@ -6238,31 +6266,41 @@
       this._updateMeter(false);
     }
 
-    _setMeterDrum(strip, position, animate) {
-      strip.style.transition = animate ? '' : 'none';
+    _setMeterDrum(strip, position, animate, duration = METER_ROLL_MIN_MS) {
+      strip.style.transition = animate ? `transform ${duration}ms ${duration > METER_ROLL_MIN_MS ? 'linear' : 'cubic-bezier(.3,.1,.2,1)'}` : 'none';
       strip.style.transform = `translateY(${-position * METER_DRUM_CELL}px)`;
       strip.dataset.pos = String(position);
       if (!animate) strip.getBoundingClientRect();
     }
 
-    _setMeterDrums(positions, animate) {
+    // The drums roll for as long as the readings take to arrive, so they turn steadily like a mechanical register
+    // instead of jumping between the values the firmware reports.
+    _meterRollDuration(value) {
+      const now = Date.now();
+      const previous = this._meterRollSeen;
+      this._meterRollSeen = { value, at: now };
+      if (!previous || previous.value === value || !Number.isFinite(previous.at)) return this._meterRollMs || METER_ROLL_MIN_MS;
+      this._meterRollMs = Math.min(METER_ROLL_MAX_MS, Math.max(METER_ROLL_MIN_MS, now - previous.at));
+      return this._meterRollMs;
+    }
+
+    _setMeterDrums(positions, animate, duration = METER_ROLL_MIN_MS) {
       this.shadowRoot.querySelectorAll('[data-energy-meter-view] .drum-strip').forEach((strip) => {
         const target = positions[Number(strip.dataset.drum)];
         if (!Number.isFinite(target)) return;
         window.clearTimeout(strip._meterNormalize);
         let previous = Number(strip.dataset.pos);
-        if (previous >= 10) {
-          // A previous 9 -> 0 roll is still parked on the second copy of the digits: swap to the equal position first.
-          previous -= 10;
-          this._setMeterDrum(strip, previous, false);
-        }
-        if (animate && previous >= 9 && target < previous - 5) {
-          // Keep rolling forward through 9 -> 0 instead of spinning back, then swap to the equal position without animation.
-          this._setMeterDrum(strip, target + 10, true);
-          strip._meterNormalize = window.setTimeout(() => this._setMeterDrum(strip, target, false), 1600);
+        if (!Number.isFinite(previous)) previous = target;
+        // Digits 0..9 are printed twice, so position p and p + 10 look the same. A drum that passed 9 -> 0 stays on the
+        // second copy while it is still rolling and keeps going forward from there.
+        let goal = previous >= 10 ? target + 10 : target;
+        if (animate && goal < previous - 5) goal += 10;
+        if (!animate || goal >= 20) {
+          this._setMeterDrum(strip, target, false);
           return;
         }
-        this._setMeterDrum(strip, target, animate);
+        this._setMeterDrum(strip, goal, true, duration);
+        if (goal >= 10) strip._meterNormalize = window.setTimeout(() => this._setMeterDrum(strip, goal - 10, false), duration + 80);
       });
     }
 
@@ -6321,12 +6359,15 @@
       const online = esp === 'on';
       const connection = root.querySelector('[data-role="meter-connection"]');
       if (connection) {
-        connection.className = `connection ${online ? 'online' : esp === 'off' ? 'offline' : 'unknown'}`;
-        connection.querySelector('strong').textContent = online ? this._t('online') : esp === 'off' ? this._t('offline') : this._t('unknown');
-        connection.querySelector('small').textContent = `${this._t('meter_updated')}:\n${this._updatedTime()}`;
+        // The status tells whether the meter receives measurements now, not only whether the ESP is online.
+        const live = online && this._meterPzemLive();
+        connection.className = `connection ${live ? 'online' : esp === 'off' ? 'offline' : 'unknown'}`;
+        connection.querySelector('strong').textContent = live ? this._t('meter_live') : esp === 'off' ? this._t('meter_esp_offline') : online ? this._t('pzem_offline') : this._t('unknown');
+        connection.querySelector('small').textContent = live ? `${this._t('meter_updated')}:\n${this._updatedTime()}` : `${this._t('meter_last_data')}:\n${this._meterStaleTime() || '—'}`;
       }
       const { value } = this._meterValue();
-      this._setMeterDrums(this._meterDrumTargets(value), animate);
+      const duration = this._meterRollDuration(value);
+      this._setMeterDrums(this._meterDrumTargets(value), animate, duration);
       root.classList.toggle('meter-no-value', !Number.isFinite(value));
       const stale = this._meterStale();
       root.classList.toggle('meter-stale', stale);

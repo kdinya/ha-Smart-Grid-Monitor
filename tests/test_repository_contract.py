@@ -856,12 +856,22 @@ class PhysicalMeterCardTests(unittest.TestCase):
         header = self.card[self.card.index("_meterHeaderHtml() {"):self.card.index("_energyMeterViewHtml() {")]
         self.assertNotIn("<small>${", header, "the meter name is on the faceplate only")
         drawing = self.card[self.card.index("_meterSvg(positions) {"):self.card.index("_meterHeaderHtml() {")]
-        self.assertRegex(drawing, r'<text x="672" y="540"[^>]*>220 V</text><text x="845" y="540"[^>]*>5\(60\) A</text><text x="1048" y="540"[^>]*>50 Hz</text>')
+        self.assertRegex(drawing, r'<text x="672" y="556"[^>]*>220 V</text><text x="845" y="556"[^>]*>5\(60\) A</text><text x="1048" y="556"[^>]*>50 Hz</text>')
+        register = drawing[drawing.index('<g class="meter-register"'):drawing.index('kW·h</text>')]
+        self.assertIn("scale(${METER_REGISTER_SCALE})", register, "the register window is enlarged as a whole, its design unchanged")
+        self.assertIn('<g class="meter-drums">', register)
+        leds = drawing[drawing.index('<g class="meter-leds"'):drawing.index("this._meterBarcode()")]
+        for marker in ("translate(${METER_LED_SHIFT} 0)", 'data-role="meter-led"', "Земля", "Реверс", "6400 imp/kW·h"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, leds, "the LEDs move together with their labels")
+        for marker in ("mtScrewHead", "mtWasher", "mtSlot", "mtRimLight", "mtRimDark"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, drawing)
         self.assertIn("cols(640, 1780, 100, 128, 10)", drawing, "the ribbed frame runs along the top and bottom too")
         case_rule = re.search(r"\.meter-case\{[^}]*\}", self.card).group(0)
         self.assertNotIn("filter", case_rule, "a filter over the animated drums and LED repaints the whole meter every frame")
 
-    def test_meter_keeps_the_last_readings_when_pzem_is_offline(self):
+    def test_meter_shows_dashes_without_pzem_and_keeps_the_register(self):
         import subprocess
         import textwrap
         script = textwrap.dedent("""
@@ -893,7 +903,8 @@ class PhysicalMeterCardTests(unittest.TestCase):
             assert.equal(online._meterTileText('power', 0), '712 Вт');
             assert.equal(online._meterValue().value, 36180.4);
             assert.equal(online._meterStale(), false);
-            // Another card on the same page while the ESP and PZEM are unreachable: the last values stay, not zeros.
+            assert.equal(online._meterRollDuration(36180.4), 1200);
+            // Another card on the same page while the ESP and PZEM are unreachable: the tiles show dashes, the drums keep the last reading.
             const offline = make({
               'binary_sensor.grid_monitor_pzem_online': { state: 'unavailable', attributes: {} },
               'sensor.grid_monitor_voltage': { state: 'unavailable', attributes: {} },
@@ -902,18 +913,18 @@ class PhysicalMeterCardTests(unittest.TestCase):
               'sensor.grid_monitor_meter_value': { state: 'unavailable', attributes: {} },
               'sensor.grid_monitor_meter_calibration_status': { state: 'unavailable', attributes: {} },
             });
-            assert.equal(offline._meterTileText('voltage', 0), '229 В');
-            assert.equal(offline._meterTileText('current', 1), '3,2 А');
-            assert.equal(offline._meterTileText('power', 0), '712 Вт');
+            assert.equal(offline._meterTileText('voltage', 0), '—');
+            assert.equal(offline._meterTileText('current', 1), '—');
+            assert.equal(offline._meterTileText('power', 0), '—');
             assert.equal(offline._meterValue().value, 36180.4, 'the drums stay on the last reading');
             assert.equal(offline._meterStale(), true);
-            assert.match(offline._meterNoteText(), /останні дані/);
+            assert.match(offline._meterNoteText(), /останній показ/);
             assert.ok(offline._energyMeterViewHtml().includes('meter-stale'));
         """)
         result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
-    def test_meter_reads_the_last_values_from_history_after_a_reload(self):
+    def test_meter_reads_the_last_register_from_history_after_a_reload(self):
         import subprocess
         import textwrap
         script = textwrap.dedent("""
@@ -947,9 +958,9 @@ class PhysicalMeterCardTests(unittest.TestCase):
             assert.equal(card._meterTileText('voltage', 0), '—');
             (async () => {
               await card._loadMeterLastFromHistory();
-              assert.equal(card._meterTileText('voltage', 0), '231 В');
-              assert.equal(card._meterTileText('current', 1), '4,5 А');
-              assert.equal(card._meterTileText('power', 0), '980 Вт');
+              assert.equal(card._meterTileText('voltage', 0), '—', 'old measurements are never shown as live');
+              assert.equal(card._meterTileText('current', 1), '—');
+              assert.equal(card._meterTileText('power', 0), '—');
               assert.equal(card._meterValue().value, 36181.7);
               assert.equal(card._meterValue().verified, true);
             })().catch((error) => { console.error(error); process.exit(1); });
