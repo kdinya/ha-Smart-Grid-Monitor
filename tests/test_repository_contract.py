@@ -854,11 +854,11 @@ class PhysicalMeterCardTests(unittest.TestCase):
               HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
             vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
             const card = Object.create(Card.prototype);
-            card._config = { prefix: 'zal_grid_monitor', entities: {}, language: 'uk' };
+            card._config = { prefix: 'home_grid_monitor', entities: {}, language: 'uk' };
             card._entityOverrides = {};
             card._hass = { language: 'uk', services: { esphome: {
               grid_monitor_meter_calibrate: {}, grid_monitor_meter_set: {}, grid_monitor_meter_reset: {},
-            } }, states: { 'sensor.zal_grid_monitor_meter_calibration_status': { state: 'not_calibrated' } } };
+            } }, states: { 'sensor.home_grid_monitor_meter_calibration_status': { state: 'not_calibrated' } } };
             assert.equal(card._meterService('meter_calibrate').service, 'grid_monitor_meter_calibrate');
             assert.equal(card._meterService('meter_reset').service, 'grid_monitor_meter_reset');
             assert.ok(card._meterPackageReady());
@@ -866,6 +866,12 @@ class PhysicalMeterCardTests(unittest.TestCase):
             assert.ok(card._meterNoteText().includes('ще не звірено'), card._meterNoteText());
             card._hass.services.esphome = {};
             assert.ok(!card._meterPackageReady());
+            card._hass.services.esphome = { grid_monitor_meter_calibrate: {} };
+            card._hass.states = { 'sensor.grid_monitor_meter_calibration_status': { state: 'ok' }, 'sensor.grid_monitor_power': { state: '386' } };
+            card._entityPlanCache = null;
+            assert.equal(card._entity('meter_status'), 'sensor.grid_monitor_meter_calibration_status');
+            assert.equal(card._entity('power'), 'sensor.grid_monitor_power');
+            assert.ok(card._meterPackageReady());
         """)
         result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
