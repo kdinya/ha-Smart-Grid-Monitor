@@ -87,6 +87,41 @@ api:
             ESP_LOGI("meter", "Calibration %s: reading=%s", result.c_str(), reading.c_str());
             id(meter_result_text).publish_state(result);
         - script.execute: meter_publish
+    # Просто виставити показ без перерахунку поправки: збережена поправка далі множить кожен приріст PZEM.
+    # Дозволяє й менший показ, щоб виправити помилково введене число.
+    - action: meter_set
+      variables:
+        reading: string
+      then:
+        - lambda: |-
+            id(meter_result_text).publish_state("processing");
+        - delay: 300ms
+        - lambda: |-
+            std::string text = reading;
+            for (auto &c : text) if (c == ',') c = '.';
+            char *end = nullptr;
+            const double value = text.empty() ? NAN : std::strtod(text.c_str(), &end);
+            std::string result;
+            if (!std::isfinite(value) || value < 0.0 || value > 9999999.0 || end == nullptr || *end != '\0') {
+              result = "invalid";
+            } else {
+              const bool calibrated = id(m_value) >= 0.0 && id(m_ref_real) >= 0.0;
+              id(m_last_diff) = calibrated ? value - id(m_value) : 0.0;
+              id(m_last_diff_pct) = 0.0;
+              id(m_last_window) = calibrated ? id(m_window) : 0.0;
+              if (!calibrated) id(m_factor) = 1.0;
+              // Нова точка відліку для наступного уточнення поправки; сама поправка не змінюється.
+              id(m_value) = value;
+              id(m_ref_real) = value;
+              id(m_last_real) = value;
+              id(m_window) = 0.0;
+              auto t = id(esp_clock).now();
+              id(m_verified_epoch) = t.is_valid() ? (uint32_t) t.timestamp : 0;
+              result = calibrated ? "set" : "first";
+            }
+            ESP_LOGI("meter", "Set %s: reading=%s", result.c_str(), reading.c_str());
+            id(meter_result_text).publish_state(result);
+        - script.execute: meter_publish
     - action: meter_reset
       then:
         - lambda: |-
@@ -922,7 +957,7 @@ text_sensor:
     update_interval: 60s
     lambda: |-
       return {id(m_value) >= 0.0 ? "ok" : "not_calibrated"};
-  # Відповідь на останню дію звірки: processing, first, updated, kept, invalid, lower, ratio, reset.
+  # Відповідь на останню дію звірки: processing, first, updated, kept, set, invalid, lower, ratio, reset.
   - platform: template
     id: meter_result_text
     name: "Meter Calibration Result"

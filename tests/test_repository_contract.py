@@ -796,6 +796,51 @@ class PhysicalMeterCardTests(unittest.TestCase):
             with self.subTest(entity=entity):
                 self.assertIn(entity, self.card)
 
+    def test_dialog_offers_correction_or_plain_reading_change(self):
+        for marker in ("esphome.grid_monitor_meter_set", "name=\"meter-mode\" value=\"correct\" checked", "value=\"set\"",
+                       "this._meterService(mode === 'set' ? 'meter_set' : 'meter_calibrate')", "_meterServiceReady('meter_set')",
+                       "meter_result_set", "meter_dialog_first_hint"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.card)
+
+    def test_meter_matches_the_reference_faceplate_and_stays_light(self):
+        import re
+        for marker in ("_meterHeaderHtml", "Изготовлено в Украине", "Власність ВАТ «Кіровоградобленерго»", "data-meter-config", "tone-violet"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.card)
+        case_rule = re.search(r"\.meter-case\{[^}]*\}", self.card).group(0)
+        self.assertNotIn("filter", case_rule, "a filter over the animated drums and LED repaints the whole meter every frame")
+
+    def test_meter_labels_and_set_result(self):
+        import subprocess
+        import textwrap
+        script = textwrap.dedent("""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            let Card;
+            class HTMLElement {}
+            const context = { window: { customCards: [] }, customElements: { define: (name, value) => { if (name === 'grid-monitor-card') Card = value; } },
+              HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
+            vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
+            const card = Object.create(Card.prototype);
+            card._config = { prefix: 'grid_monitor', entities: {}, language: 'uk', meter_owner: 'Власність АТ "Обленерго"' };
+            card._entityOverrides = {};
+            card._hass = { language: 'uk', services: { esphome: { grid_monitor_meter_set: {} } }, states: {
+              'sensor.grid_monitor_meter_correction_percent': { state: '1.25' },
+            } };
+            const labels = card._meterLabels();
+            assert.equal(labels.ownerLines.join('|'), 'Власність АТ|"Обленерго"');
+            assert.equal(labels.model, 'НІК 2102-02');
+            assert.ok(card._meterServiceReady('meter_set'));
+            assert.ok(!card._meterServiceReady('meter_calibrate'));
+            assert.ok(card._meterResultText('set').includes('+1,25%'), card._meterResultText('set'));
+            card._hass.states['sensor.grid_monitor_meter_correction_percent'].state = '0';
+            assert.ok(card._meterResultText('set').includes('Поправки ще немає'));
+        """)
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_card_shows_firmware_rejections_and_waits_for_a_new_result(self):
         for marker in ("_waitForMeterResult", "'processing'", "meter_reject_lower", "meter_reject_ratio", "meter_reject_timeout"):
             with self.subTest(marker=marker):
@@ -809,8 +854,9 @@ class PhysicalMeterFirmwareTests(unittest.TestCase):
 
     def test_calibration_actions_are_exposed_by_the_device(self):
         actions = {item["action"]: item for item in self.config["api"]["actions"]}
-        self.assertEqual({"meter_calibrate", "meter_reset"}, set(actions))
+        self.assertEqual({"meter_calibrate", "meter_set", "meter_reset"}, set(actions))
         self.assertEqual({"reading": "string"}, actions["meter_calibrate"]["variables"])
+        self.assertEqual({"reading": "string"}, actions["meter_set"]["variables"])
         self.assertIn("std::strtod", self.firmware)
         self.assertIn("MIN_WINDOW_KWH = 10.0", self.firmware)
         self.assertIn("ratio < 0.8 || ratio > 1.25", self.firmware)
@@ -834,6 +880,16 @@ class PhysicalMeterFirmwareTests(unittest.TestCase):
                 self.assertIn(name, names)
         dashboard = (ROOT / "home-assistant/lovelace/grid-monitor-dashboard.yaml").read_text(encoding="utf-8")
         self.assertIn("sensor.grid_monitor_meter_value", dashboard)
+
+    def test_meter_set_keeps_the_correction_and_allows_fixing_a_typo(self):
+        actions = {item["action"]: item for item in self.config["api"]["actions"]}
+        lambdas = "\n".join(step["lambda"] for step in actions["meter_set"]["then"] if "lambda" in step)
+        self.assertNotIn('"lower"', lambdas, "a plain reading change may go below the previous one")
+        self.assertNotIn("id(m_factor) = std::round", lambdas, "a plain reading change never recalculates the factor")
+        self.assertIn("if (!calibrated) id(m_factor) = 1.0;", lambdas)
+        self.assertIn("id(m_ref_real) = value;", lambdas)
+        self.assertIn("id(m_window) = 0.0;", lambdas)
+        self.assertIn('result = calibrated ? "set" : "first";', lambdas)
 
     def test_package_no_longer_defines_meter_helpers(self):
         package = (ROOT / "home-assistant/packages/grid_monitor.yaml").read_text(encoding="utf-8")
