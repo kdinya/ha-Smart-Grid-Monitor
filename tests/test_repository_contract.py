@@ -774,9 +774,51 @@ class PhysicalMeterCardTests(unittest.TestCase):
         self.card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
 
     def test_energy_tab_has_a_meter_view_with_a_gear_and_blinking_led(self):
-        for marker in ("data-energy-meter-toggle", "data-energy-meter-view", "data-meter-gear", "@keyframes meterBlink", "METER_IMPULSES_PER_KWH = 6400"):
+        for marker in ("data-energy-meter-view", "data-meter-gear", "@keyframes meterBlink", "METER_IMPULSES_PER_KWH = 6400"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.card)
+        self.assertNotIn("data-energy-meter-toggle", self.card, "the meter is always shown, not behind a chart button")
+        self.assertNotIn("_energyMeterOpen", self.card)
+
+    def test_energy_tab_shows_the_meter_after_the_current_load_and_before_the_chart(self):
+        import subprocess
+        import textwrap
+        script = textwrap.dedent("""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            let Card;
+            class HTMLElement {}
+            const context = { window: { customCards: [] }, customElements: { define: (name, value) => { if (name === 'grid-monitor-card') Card = value; } },
+              HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
+            vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
+            const card = Object.create(Card.prototype);
+            card._config = { prefix: 'grid_monitor', entities: {}, language: 'uk' };
+            card._entityOverrides = {};
+            card._energyHistory = { energy_total: [], cost_total: [] };
+            card._energyHistoryLoading = {};
+            card._energyHistoryRange = 'day';
+            card._energyChartMetric = 'energy_total';
+            card._hass = { language: 'uk', services: {}, states: {
+              'sensor.grid_monitor_voltage': { state: '229.4', attributes: {} },
+              'sensor.grid_monitor_current': { state: '3.21', attributes: {} },
+              'sensor.grid_monitor_power': { state: '712', attributes: {} },
+            } };
+            const html = card._energy();
+            const load = html.indexOf('energy-load');
+            const meter = html.indexOf('energy-meter-card');
+            const chart = html.indexOf('energy-history-card');
+            const grid = html.indexOf('energy-grid');
+            assert.ok(load > 0 && load < meter && meter < chart && chart < grid, 'current load, meter, energy/cost chart, totals');
+            assert.ok(!html.includes('data-energy-meter-toggle'));
+            assert.ok(!html.slice(meter, chart).includes(' hidden'), 'the meter is visible');
+            const tiles = html.slice(html.indexOf('meter-tiles'), chart);
+            for (const key of ['voltage', 'current', 'power']) assert.ok(tiles.includes(`data-value-key="${key}"`), key);
+            assert.ok(!tiles.includes('data-value-key="energy_today"'));
+            assert.ok(tiles.includes('Потужність'));
+        """)
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_card_only_sends_the_reading_and_the_firmware_calculates(self):
         self.assertIn("esphome.grid_monitor_meter_calibrate", self.card)

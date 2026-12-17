@@ -180,8 +180,8 @@
       healthy: 'PZEM онлайн; якість напруги в межах порогів', quality_unknown: 'Якість напруги невідома', alarm_banner: 'Напруга поза заданим діапазоном', offline_banner: 'ESP недоступна',
       pzem_online: 'Дані PZEM доступні', pzem_offline: 'PZEM офлайн', source_unconfirmed: 'Джерело живлення не підтверджене', source_unknown: 'Джерело живлення невідоме', pzem_source_offline: 'PZEM офлайн; джерело живлення невідоме', pzem_offline_banner: 'PZEM не відповідає; джерело живлення невідоме',
       voltage: 'Напруга мережі', sag_state: 'Просідання', swell_state: 'Перенапруга', current: 'Струм', power: 'Потужність', frequency: 'Частота', pf: 'Коеф. потужності', normal: 'Норма', alarm: 'Поза нормою',
-      energy_metric_meter: 'Лічильник', meter_heading: 'Лічильник електроенергії', meter_unit: 'кВт·год',
-      meter_tile_voltage: 'Напруга', meter_tile_current: 'Струм', meter_tile_energy: 'Спожито', meter_tile_energy_hint: 'Спожито сьогодні',
+      meter_heading: 'Лічильник електроенергії', meter_unit: 'кВт·год',
+      meter_tile_voltage: 'Напруга', meter_tile_current: 'Струм', meter_tile_power: 'Потужність',
       meter_gear: 'Звірити з реальним лічильником', meter_updated: 'Оновлено',
       meter_note_ok: 'Показ звірено {date}. Поправка до PZEM: {corr}.', meter_note_not_calibrated: 'Показ ще не звірено: на барабані показ PZEM. Натисніть шестерню й введіть показ реального лічильника.',
       meter_note_waiting: 'Очікуємо дані PZEM…',
@@ -204,7 +204,7 @@
       meter_dialog_first_hint: 'Введіть показ лічильника один раз, з десятими, як на барабані. Далі ESP сама додає до нього кожен замір PZEM.',
       meter_result_set: 'Показ змінено. Поправка {corr} залишилась, і далі всі заміри рахуються з нею.', meter_result_set_plain: 'Показ змінено. Поправки ще немає: вона з’явиться після уточнення.',
       meter_note_set_missing: 'Щоб просто змінювати показ без поправки, оновіть прошивку ESP (ESPHome Builder → Install).',
-      editor_meter: 'Лічильник на вкладці «Енергія»', editor_meter_model: 'Модель', editor_meter_serial: 'Заводський номер', editor_meter_year: 'Рік випуску', editor_meter_owner: 'Власник', editor_meter_hint: 'Лише написи на лицьовій панелі. Показ і поправка зберігаються в ESP.',
+      editor_meter: 'Лічильник у розділі «Енергія»', editor_meter_model: 'Модель', editor_meter_serial: 'Заводський номер', editor_meter_year: 'Рік випуску', editor_meter_owner: 'Власник', editor_meter_hint: 'Лише написи на лицьовій панелі. Показ і поправка зберігаються в ESP.',
       chart_title: 'Детальний графік', energy_chart_title: 'Споживання електроенергії', cost_chart_title: 'Вартість електроенергії', energy_metric_group: 'Показати', energy_metric_energy: 'Енергія', energy_metric_cost: 'Вартість', energy_selected_interval: 'Вибраний інтервал', chart_period: 'Період графіків', since: 'Період', stats_title: 'Статистика', stats_start_label: 'Початок статистики',
       stats_hint: 'Оберіть дату й час: графіки та мінімум/максимум рахуватимуться від цього моменту. Без значення діють добові дані.', stats_shared_hint: 'Для синхронізації між пристроями потрібен helper input_text.grid_monitor_statistics_start.', stats_sync_saved: 'Збережено в Home Assistant; налаштування синхронізується між пристроями.', stats_sync_missing: 'Helper не знайдено: значення діє лише до перезавантаження. Створіть його кнопкою нижче або ввімкніть пакет.',
       stats_create_helper: 'Створити helper', stats_create_helper_confirm: 'Створити input_text.grid_monitor_statistics_start у Home Assistant? Потрібні права адміністратора. Після створення виберіть дату початку й натисніть «Застосувати».', stats_helper_created: 'Helper створено. Тепер виберіть дату початку статистики й натисніть «Застосувати», щоб зберегти її в Home Assistant.', stats_helper_error: 'Не вдалося створити helper. Переконайтеся, що ви ввійшли як адміністратор. Або створіть Text helper вручну в Settings → Devices & services → Helpers.',
@@ -279,8 +279,8 @@
       healthy: 'PZEM online; voltage is within configured thresholds', quality_unknown: 'Voltage quality is unknown', alarm_banner: 'Voltage is outside the configured range', offline_banner: 'ESP is offline',
       pzem_online: 'PZEM data available', pzem_offline: 'PZEM offline', source_unconfirmed: 'Power source is not confirmed', source_unknown: 'Power source unknown', pzem_source_offline: 'PZEM offline; power source unknown', pzem_offline_banner: 'PZEM is not responding; power source is unknown',
       voltage: 'Grid voltage', sag_state: 'Sag', swell_state: 'Swell', current: 'Current', power: 'Power', frequency: 'Frequency', pf: 'Power factor', normal: 'Normal', alarm: 'Out of range',
-      energy_metric_meter: 'Meter', meter_heading: 'Electricity meter', meter_unit: 'kWh',
-      meter_tile_voltage: 'Voltage', meter_tile_current: 'Current', meter_tile_energy: 'Used', meter_tile_energy_hint: 'Used today',
+      meter_heading: 'Electricity meter', meter_unit: 'kWh',
+      meter_tile_voltage: 'Voltage', meter_tile_current: 'Current', meter_tile_power: 'Power',
       meter_gear: 'Verify against the real meter', meter_updated: 'Updated',
       meter_note_ok: 'Reading verified {date}. Correction to PZEM: {corr}.', meter_note_not_calibrated: 'The reading is not verified yet: the drum shows the PZEM total. Press the gear and enter your real meter reading.',
       meter_note_waiting: 'Waiting for PZEM data…',
@@ -303,7 +303,7 @@
       meter_dialog_first_hint: 'Enter the meter reading once, with tenths, as shown on the drum. From then on the ESP adds every PZEM measurement to it.',
       meter_result_set: 'Reading changed. The correction {corr} stays and all further measurements use it.', meter_result_set_plain: 'Reading changed. There is no correction yet: it appears after a refinement.',
       meter_note_set_missing: 'To change the reading without a correction, update the ESP firmware (ESPHome Builder → Install).',
-      editor_meter: 'Meter on the Energy tab', editor_meter_model: 'Model', editor_meter_serial: 'Serial number', editor_meter_year: 'Year of manufacture', editor_meter_owner: 'Owner', editor_meter_hint: 'Faceplate labels only. The reading and correction are stored on the ESP.',
+      editor_meter: 'Meter in the Energy section', editor_meter_model: 'Model', editor_meter_serial: 'Serial number', editor_meter_year: 'Year of manufacture', editor_meter_owner: 'Owner', editor_meter_hint: 'Faceplate labels only. The reading and correction are stored on the ESP.',
       chart_title: 'Detailed chart', energy_chart_title: 'Electricity consumption', cost_chart_title: 'Electricity cost', energy_metric_group: 'Show', energy_metric_energy: 'Energy', energy_metric_cost: 'Cost', energy_selected_interval: 'Selected interval', chart_period: 'Chart period', since: 'Period', stats_title: 'Statistics', stats_start_label: 'Statistics start',
       stats_hint: 'Pick a date and time: charts and min/max will be calculated from that moment. Empty means daily values.', stats_shared_hint: 'To sync this setting across devices, the input_text.grid_monitor_statistics_start helper is required.', stats_sync_saved: 'Saved in Home Assistant; this setting syncs across devices.', stats_sync_missing: 'Helper not found: this setting lasts only until reload. Create it with the button below or enable the package.',
       stats_create_helper: 'Create helper', stats_create_helper_confirm: 'Create input_text.grid_monitor_statistics_start in Home Assistant? Administrator permissions are required. After creation, select the statistics start date and press Apply.', stats_helper_created: 'The helper was created. Select a statistics start date and press Apply to save it in Home Assistant.', stats_helper_error: 'Could not create the helper. Make sure you are signed in as a Home Assistant administrator, or create a Text helper manually under Settings → Devices & services → Helpers.',
@@ -1060,7 +1060,6 @@
       this._historyRange = 'hour';
       this._energyHistoryRange = 'day';
       this._energyChartMetric = 'energy_total';
-      this._energyMeterOpen = false;
       this._energySelectedBar = null;
       this._energyCustomRange = null;
       this._energyReturnRange = 'day';
@@ -5413,9 +5412,9 @@
         stats.innerHTML = this._chartStatsHtml(metricKey, this._energyHistory[metricKey], 'energy');
       }
       const title = this.shadowRoot.querySelector('[data-energy-chart-title]');
-      if (title) title.textContent = this._t(this._energyMeterOpen ? 'meter_heading' : metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title');
+      if (title) title.textContent = this._t(metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title');
       this.shadowRoot.querySelectorAll('[data-energy-metric]').forEach((button) => {
-        const active = !this._energyMeterOpen && button.dataset.energyMetric === metricKey;
+        const active = button.dataset.energyMetric === metricKey;
         button.classList.toggle('active', active);
         button.setAttribute('aria-pressed', String(active));
       });
@@ -5852,6 +5851,7 @@
           <article class="energy-visual energy-coin"><span class="eyebrow">${this._escape(this._t('today'))}</span><strong class="hero-number" data-value-key="energy_today" data-value-digits="2">${this._escape(this._formatted('energy_today', 2))}</strong><small>${this._escape(this._t('estimated_cost'))} · <span data-value-key="cost_today" data-value-digits="2">${this._escape(this._formatted('cost_today', 2))}</span></small>${this._energyCoinArt()}</article>
           <article class="energy-visual energy-load"><span class="eyebrow">${this._escape(this._t('current_load'))}</span><strong class="hero-number" data-value-key="power" data-value-digits="0">${this._escape(this._formatted('power', 0))}</strong><small>${this._escape(this._t('cost_rate'))} · <span data-value-key="cost_rate" data-value-digits="2">${this._escape(this._formatted('cost_rate', 2))}</span></small>${this._plugArt()}</article>
         </div>
+        ${this._energyMeterCardHtml()}
         ${this._energyChart()}
         <div class="detail-grid energy-grid">
           ${this._detail('energy_today', this._t('today'), 3, 'energy')}${this._detail('energy_month', this._t('energy_month'), 2, 'calendar')}${this._detail('energy_total', this._t('energy_total'), 3, 'sum')}
@@ -5865,16 +5865,14 @@
     _energyChartControlsHtml() {
       const metric = this._energyChartMetric || 'energy_total';
       const metrics = [['energy_total', 'energy_metric_energy'], ['cost_total', 'energy_metric_cost']]
-        .map(([key, label]) => `<button type="button" class="period-button ${!this._energyMeterOpen && metric === key ? 'active' : ''}" data-energy-metric="${key}" aria-pressed="${!this._energyMeterOpen && metric === key}">${this._escape(this._t(label))}</button>`).join('');
+        .map(([key, label]) => `<button type="button" class="period-button ${metric === key ? 'active' : ''}" data-energy-metric="${key}" aria-pressed="${metric === key}">${this._escape(this._t(label))}</button>`).join('');
       const periods = ['hour', 'day', 'week', 'month'].map((period) => `<button type="button" class="period-button ${this._energyHistoryRange === period ? 'active' : ''}" data-energy-period="${period}" aria-pressed="${this._energyHistoryRange === period}">${this._escape(this._t(period))}</button>`).join('');
-      const meterOpen = Boolean(this._energyMeterOpen);
-      const meterButton = `<button type="button" class="period-button ${meterOpen ? 'active' : ''}" data-energy-meter-toggle aria-pressed="${meterOpen}">${this._escape(this._t('energy_metric_meter'))}</button>`;
-      return `<div class="periods chart-metric-periods" data-energy-metrics role="group" aria-label="${this._escape(this._t('energy_metric_group'))}">${metrics}${meterButton}</div><div class="periods chart-range-periods" role="group" aria-label="${this._escape(this._t('chart_period'))}">${periods}${this._chartDateRangeHtml('energy')}</div>`;
+      return `<div class="periods chart-metric-periods" data-energy-metrics role="group" aria-label="${this._escape(this._t('energy_metric_group'))}">${metrics}</div><div class="periods chart-range-periods" role="group" aria-label="${this._escape(this._t('chart_period'))}">${periods}${this._chartDateRangeHtml('energy')}</div>`;
     }
 
     _energyChart(metricKey = this._energyChartMetric || 'energy_total') {
-      const title = this._energyMeterOpen ? 'meter_heading' : metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title';
-      return `<section class="card chart-card energy-history-card${this._energyMeterOpen ? ' meter-mode' : ''}"><div class="chart-head"><h2><span class="chart-icon">${this._svg('chart')}</span><span data-energy-chart-title>${this._escape(this._t(title))}</span></h2>${this._energyChartControlsHtml()}</div><div class="chart-stats" data-energy-stats="${metricKey}">${this._chartStatsHtml(metricKey, this._energyHistory[metricKey], 'energy')}</div><div class="chart-plot energy-chart-plot" data-energy-plot="${metricKey}">${this._energyBarSvg(metricKey, this._energyHistory[metricKey], this._energyHistoryLoading[metricKey])}</div><div class="energy-selection" data-energy-selection role="status" aria-live="polite">${this._energyBarSelectionHtml(metricKey)}</div>${this._energyMeterViewHtml()}</section>`;
+      const title = metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title';
+      return `<section class="card chart-card energy-history-card"><div class="chart-head"><h2><span class="chart-icon">${this._svg('chart')}</span><span data-energy-chart-title>${this._escape(this._t(title))}</span></h2>${this._energyChartControlsHtml()}</div><div class="chart-stats" data-energy-stats="${metricKey}">${this._chartStatsHtml(metricKey, this._energyHistory[metricKey], 'energy')}</div><div class="chart-plot energy-chart-plot" data-energy-plot="${metricKey}">${this._energyBarSvg(metricKey, this._energyHistory[metricKey], this._energyHistoryLoading[metricKey])}</div><div class="energy-selection" data-energy-selection role="status" aria-live="polite">${this._energyBarSelectionHtml(metricKey)}</div></section>`;
     }
 
     // ---------- Meter view (Energy tab) ----------
@@ -6035,12 +6033,24 @@
       const { value } = this._meterValue();
       const positions = this._meterDrumTargets(value);
       const tile = (icon, tone, key, digits, label, hint = '') => `<div class="meter-tile ${tone}"${hint ? ` title="${this._escape(this._t(hint))}"` : ''}><span class="meter-tile-icon">${this._svg(icon)}</span><b data-value-key="${key}" data-value-digits="${digits}">${this._escape(this._formatted(key, digits))}</b><span>${this._escape(this._t(label))}</span></div>`;
-      return `<div class="energy-meter-view" data-energy-meter-view${this._energyMeterOpen ? '' : ' hidden'}>
+      return `<div class="energy-meter-view" data-energy-meter-view>
         ${this._meterHeaderHtml()}
         <div class="meter-case">${this._meterSvg(positions)}<button type="button" class="meter-gear" data-meter-gear aria-label="${this._escape(this._t('meter_gear'))}" title="${this._escape(this._t('meter_gear'))}">${this._svg('gear')}</button></div>
-        <div class="meter-tiles">${tile('bolt', 'tone-blue', 'voltage', 0, 'meter_tile_voltage')}${tile('current', 'tone-cyan', 'current', 1, 'meter_tile_current')}${tile('drop', 'tone-violet', 'energy_today', 2, 'meter_tile_energy', 'meter_tile_energy_hint')}</div>
+        <div class="meter-tiles">${tile('bolt', 'tone-blue', 'voltage', 0, 'meter_tile_voltage')}${tile('current', 'tone-cyan', 'current', 1, 'meter_tile_current')}${tile('plug', 'tone-violet', 'power', 0, 'meter_tile_power')}</div>
         <p class="meter-note" data-role="meter-note" role="status"></p>
       </div>`;
+    }
+
+    // The meter is its own card on the Energy tab, between the current load and the energy/cost chart.
+    _energyMeterCardHtml() {
+      return `<section class="card chart-card energy-meter-card">${this._energyMeterViewHtml()}</section>`;
+    }
+
+    // Fills the status, drums, note and LED right after the Energy tab markup is inserted.
+    _initEnergyMeter() {
+      if (this._activeTab !== 'energy') return;
+      this._meterLedShownRate = undefined;
+      this._updateMeter(false);
     }
 
     _setMeterDrum(strip, position, animate) {
@@ -6132,30 +6142,6 @@
       const note = root.querySelector('[data-role="meter-note"]');
       if (note) note.textContent = this._meterNoteText();
       this._updateMeterLed();
-    }
-
-    _setEnergyMeterOpen(open) {
-      if (this._energyMeterOpen === open) return;
-      this._energyMeterOpen = open;
-      const card = this.shadowRoot.querySelector('.energy-history-card');
-      if (!card) return;
-      card.classList.toggle('meter-mode', open);
-      const view = card.querySelector('[data-energy-meter-view]');
-      if (view) view.hidden = !open;
-      const toggle = card.querySelector('[data-energy-meter-toggle]');
-      if (toggle) {
-        toggle.classList.toggle('active', open);
-        toggle.setAttribute('aria-pressed', String(open));
-      }
-      if (open) {
-        this._meterLedShownRate = undefined;
-        this._updateMeter(false);
-      }
-      this._refreshEnergyCharts();
-      if (!open) {
-        this._ensureEnergyHistory();
-        this._queueChartMeasure();
-      }
     }
 
     _parseMeterReading(text) {
@@ -6642,6 +6628,7 @@
       this._updateScrollTopVisibility();
       this._updateSupportCardVisibility();
       this._updateChartZoomConfirmButton();
+      this._initEnergyMeter();
       this._queueChartMeasure();
     }
 
@@ -6726,7 +6713,7 @@
         if (info) this._showDialog({ title: this._t(info.label), message: this._t(info.description), info: true });
         return;
       }
-      const target = event.target?.closest?.('[data-scroll-top], [data-support-open], [data-support-dismiss], [data-support-donate], [data-actions-toggle], [data-firmware-toggle], [data-firmware-select], [data-firmware-copy], [data-firmware-reload], [data-tab], [data-period], [data-energy-period], [data-energy-metric], [data-energy-meter-toggle], [data-meter-gear], [data-energy-bar], [data-metric], [data-action], [data-number-save], [data-switch], [data-chart-live], [data-chart-zoom], [data-chart-zoom-apply], [data-chart-range-reset], [data-chart-date-toggle], [data-chart-date-apply], [data-stats-start-apply], [data-stats-start-clear], [data-stats-helper-create], [data-history-delete]');
+      const target = event.target?.closest?.('[data-scroll-top], [data-support-open], [data-support-dismiss], [data-support-donate], [data-actions-toggle], [data-firmware-toggle], [data-firmware-select], [data-firmware-copy], [data-firmware-reload], [data-tab], [data-period], [data-energy-period], [data-energy-metric], [data-meter-gear], [data-energy-bar], [data-metric], [data-action], [data-number-save], [data-switch], [data-chart-live], [data-chart-zoom], [data-chart-zoom-apply], [data-chart-range-reset], [data-chart-date-toggle], [data-chart-date-apply], [data-stats-start-apply], [data-stats-start-clear], [data-stats-helper-create], [data-history-delete]');
       if (!target) return;
       if (target.dataset.scrollTop !== undefined) { this._scrollPageToTop(); return; }
       if (target.dataset.supportOpen !== undefined) {
@@ -6777,6 +6764,7 @@
         });
         const view = this.shadowRoot.querySelector('.view');
         if (view) view.innerHTML = this._activeContent();
+        this._initEnergyMeter();
         this._queueChartMeasure();
         this._updateScrollTopVisibility();
         this._updateSupportCardVisibility();
@@ -6834,16 +6822,11 @@
         this._ensureHistory();
         return;
       }
-      if (target.dataset.energyMeterToggle !== undefined) {
-        this._setEnergyMeterOpen(!this._energyMeterOpen);
-        return;
-      }
       if (target.dataset.meterGear !== undefined) {
         this._openMeterDialog();
         return;
       }
       if (target.dataset.energyMetric) {
-        if (this._energyMeterOpen) this._setEnergyMeterOpen(false);
         if (this._energyChartMetric === target.dataset.energyMetric) return;
         this._energyChartMetric = target.dataset.energyMetric;
         this._energySelectedBar = null;
@@ -6936,6 +6919,7 @@
       if (changed.has('two_zone') && (this._activeTab === 'energy' || this._activeTab === 'settings')) {
         const view = this.shadowRoot.querySelector('.view');
         if (view) view.innerHTML = this._activeContent();
+        this._initEnergyMeter();
         this._queueChartMeasure();
         if (this._activeTab === 'energy') this._ensureEnergyHistory();
         return;
@@ -7119,11 +7103,10 @@
       if (changed.has('energy_total') || changed.has('cost_total') || changed.has('energy_today') || changed.has('cost_today')) {
         this._updateValueBindings(new Set(['energy_today', 'cost_today']));
       }
-      if (this._energyMeterOpen) {
-        const meterKeys = ['power', 'voltage', 'current', 'esp_status', 'esp_connectivity', 'energy_total', 'energy_today', 'meter_reading', 'meter_status', 'meter_correction', 'meter_calibrated_at'];
-        if (meterKeys.some((key) => changed.has(key))) this._updateMeter(true);
-        if (changed.has('voltage') || changed.has('current') || changed.has('energy_today')) this._updateValueBindings(new Set(['voltage', 'current', 'energy_today']));
-      }
+      const meterKeys = ['power', 'voltage', 'current', 'esp_status', 'esp_connectivity', 'energy_total', 'meter_reading', 'meter_status', 'meter_correction', 'meter_calibrated_at'];
+      if (meterKeys.some((key) => changed.has(key))) this._updateMeter(true);
+      const tileKeys = ['voltage', 'current', 'power'].filter((key) => changed.has(key));
+      if (tileKeys.length) this._updateValueBindings(new Set(tileKeys));
     }
 
     _showDialog({ title, message, confirm = false, info = false, confirmLabel = '' }) {
@@ -7835,8 +7818,7 @@
         .actions-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:12px 18px;border:1px solid #ffffff24;border-radius:18px;background:linear-gradient(145deg,#15263b,#0d1b2e);color:#eaf3ff;font:inherit;font-weight:600;cursor:pointer}
         .actions-chevron{width:10px;height:10px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .2s;margin-top:-4px}
         .actions-toggle[aria-expanded="true"] .actions-chevron{transform:rotate(-135deg);margin-top:4px}
-        .energy-meter-view{display:grid;gap:14px;margin-top:6px}.energy-meter-view[hidden]{display:none}
-        .energy-history-card.meter-mode .chart-range-periods,.energy-history-card.meter-mode .chart-stats,.energy-history-card.meter-mode .chart-plot,.energy-history-card.meter-mode .energy-selection{display:none!important}
+        .energy-meter-view{display:grid;gap:14px}
         .meter-header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px}
         .meter-header-icon{width:56px;height:56px;display:grid;place-items:center;border-radius:16px;background:linear-gradient(145deg,#173a66,#0b1d36);border:1px solid rgba(110,180,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 6px 16px rgba(0,0,0,.35);color:#1e9bff}.meter-header-icon svg{width:30px;height:30px}
         .meter-header-text{min-width:0}.meter-header-text h3{margin:0;font-size:clamp(17px,4.4vw,22px);font-weight:800;line-height:1.2;color:#f3f8ff}.meter-header-text small{display:block;margin-top:3px;color:#8fa6c4;font-size:clamp(13px,3.4vw,16px)}
@@ -7857,7 +7839,6 @@
         .meter-mode-choice{display:grid;gap:8px;margin:4px 0 10px;padding:0;border:0;min-width:0}.meter-mode-choice legend{padding:0;margin-bottom:6px;color:var(--muted)}
         .meter-mode-option{display:grid;grid-template-columns:auto minmax(0,1fr);min-width:0;text-align:left;gap:10px;align-items:start;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.25);background:rgba(4,12,26,.55);cursor:pointer}
         .meter-mode-option:has(input:checked){border-color:var(--blue);background:rgba(18,120,255,.14)}.meter-mode-option input{margin:3px 0 0;accent-color:var(--blue)}.meter-mode-option b{display:block}.meter-mode-option small{display:block;margin-top:3px;color:var(--muted);line-height:1.4}
-        .energy-history-card.meter-mode .chart-head h2{display:none}
         @media (max-width:420px){.meter-header{gap:10px}.meter-header-icon{width:46px;height:46px;border-radius:13px}.meter-header-icon svg{width:24px;height:24px}.meter-tiles{gap:8px}.meter-tile{padding:12px 4px}}
         .meter-dialog{width:min(100%,460px)}.meter-dialog [data-meter-dialog-body]{min-width:0}.meter-dialog-hint,.meter-dialog-preview,.meter-dialog-result{margin:0 0 10px;color:var(--muted);line-height:1.45}.meter-dialog-facts{display:grid;gap:6px;margin:0 0 12px}.meter-dialog-facts div{display:flex;justify-content:space-between;gap:12px;min-width:0}.meter-dialog-facts dt,.meter-dialog-facts dd{min-width:0;overflow-wrap:anywhere}.meter-dialog-facts dt{color:var(--muted)}.meter-dialog-facts dd{margin:0;font-weight:700;text-align:right}
         .meter-dialog-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-bottom:8px;min-width:0}.meter-dialog-field input{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;font-size:20px;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.45);background:rgba(4,12,26,.8);color:#fff}.meter-dialog-field input:focus{outline:2px solid var(--blue)}
