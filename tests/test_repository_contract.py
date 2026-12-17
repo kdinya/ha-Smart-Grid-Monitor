@@ -841,6 +841,35 @@ class PhysicalMeterCardTests(unittest.TestCase):
         result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_meter_actions_resolve_with_an_extra_entity_prefix(self):
+        import subprocess
+        import textwrap
+        script = textwrap.dedent("""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            let Card;
+            class HTMLElement {}
+            const context = { window: { customCards: [] }, customElements: { define: (name, value) => { if (name === 'grid-monitor-card') Card = value; } },
+              HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
+            vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
+            const card = Object.create(Card.prototype);
+            card._config = { prefix: 'zal_grid_monitor', entities: {}, language: 'uk' };
+            card._entityOverrides = {};
+            card._hass = { language: 'uk', services: { esphome: {
+              grid_monitor_meter_calibrate: {}, grid_monitor_meter_set: {}, grid_monitor_meter_reset: {},
+            } }, states: { 'sensor.zal_grid_monitor_meter_calibration_status': { state: 'not_calibrated' } } };
+            assert.equal(card._meterService('meter_calibrate').service, 'grid_monitor_meter_calibrate');
+            assert.equal(card._meterService('meter_reset').service, 'grid_monitor_meter_reset');
+            assert.ok(card._meterPackageReady());
+            assert.ok(card._meterServiceReady('meter_set'));
+            assert.ok(card._meterNoteText().includes('ще не звірено'), card._meterNoteText());
+            card._hass.services.esphome = {};
+            assert.ok(!card._meterPackageReady());
+        """)
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_card_shows_firmware_rejections_and_waits_for_a_new_result(self):
         for marker in ("_waitForMeterResult", "'processing'", "meter_reject_lower", "meter_reject_ratio", "meter_reject_timeout"):
             with self.subTest(marker=marker):

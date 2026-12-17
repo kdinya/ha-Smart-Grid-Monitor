@@ -6197,9 +6197,31 @@
       return Boolean(target && this._hass?.services?.[target.domain]?.[target.service]);
     }
 
+    // ESPHome names actions after the node (grid-monitor → esphome.grid_monitor_meter_calibrate), while entity IDs
+    // may carry an extra prefix such as an area (sensor.zal_grid_monitor_…). Resolve the action that really exists.
     _meterService(key) {
-      const [domain, service] = String(this._entity(key)).split('.');
-      return domain && service ? { domain, service } : null;
+      const plan = this._entityPlan(key);
+      if (!plan) return null;
+      const split = (id) => {
+        const [domain, ...rest] = String(id || '').split('.');
+        const service = rest.join('.');
+        return domain && service ? { domain, service } : null;
+      };
+      if (plan.forced) return split(plan.requested);
+      const target = split(plan.candidate);
+      if (!target) return null;
+      const services = this._hass?.services?.[target.domain];
+      if (!services || services[target.service]) return target;
+      const suffix = String(DEFAULTS[key] || '').split('.').slice(1).join('.').replace(/^grid_monitor_/, '');
+      const prefix = target.service.slice(0, -(suffix.length + 1));
+      const parts = prefix.split('_');
+      for (let index = 1; index < parts.length; index += 1) {
+        const service = `${parts.slice(index).join('_')}_${suffix}`;
+        if (services[service]) return { domain: target.domain, service };
+      }
+      if (services[`grid_monitor_${suffix}`]) return { domain: target.domain, service: `grid_monitor_${suffix}` };
+      const matches = Object.keys(services).filter((service) => service.endsWith(`_${suffix}`));
+      return matches.length === 1 ? { domain: target.domain, service: matches[0] } : target;
     }
 
     _meterResultStamp() {
