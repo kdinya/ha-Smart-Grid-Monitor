@@ -847,9 +847,12 @@ class PhysicalMeterCardTests(unittest.TestCase):
 
     def test_meter_matches_the_reference_faceplate_and_stays_light(self):
         import re
-        for marker in ("_meterHeaderHtml", "Изготовлено в Украине", "Власність ВАТ «Кіровоградобленерго»", "data-meter-config", "tone-violet"):
+        for marker in ("_meterHeaderHtml", "Made in Ukraine", "METER_QR_URL = 'https://github.com/kdinya/ha-Smart-Grid-Monitor'", "data-meter-config", "tone-violet"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.card)
+        for removed in ("Изготовлено в Украине", "Кіровоградобленерго", "meter_owner", "mtCover"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, self.card)
         case_rule = re.search(r"\.meter-case\{[^}]*\}", self.card).group(0)
         self.assertNotIn("filter", case_rule, "a filter over the animated drums and LED repaints the whole meter every frame")
 
@@ -962,13 +965,13 @@ class PhysicalMeterCardTests(unittest.TestCase):
               HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
             vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
             const card = Object.create(Card.prototype);
-            card._config = { prefix: 'grid_monitor', entities: {}, language: 'uk', meter_owner: 'Власність АТ "Обленерго"' };
+            card._config = { prefix: 'grid_monitor', entities: {}, language: 'uk' };
             card._entityOverrides = {};
             card._hass = { language: 'uk', services: { esphome: { grid_monitor_meter_set: {} } }, states: {
               'sensor.grid_monitor_meter_correction_percent': { state: '1.25' },
             } };
             const labels = card._meterLabels();
-            assert.equal(labels.ownerLines.join('|'), 'Власність АТ|"Обленерго"');
+            assert.equal(labels.ownerLines, undefined, 'the owner plate is replaced by the repository QR code');
             assert.equal(labels.model, 'НІК 2102-02');
             assert.ok(card._meterServiceReady('meter_set'));
             assert.ok(!card._meterServiceReady('meter_calibrate'));
