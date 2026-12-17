@@ -94,7 +94,25 @@
     reset_stats: 'button.grid_monitor_reset_daily_min_max_stats',
     reset_energy: 'button.grid_monitor_reset_pzem_energy', reset_events: 'button.grid_monitor_reset_event_counters', reset_cost: 'button.grid_monitor_reset_cost_counters', restart: 'button.grid_monitor_restart',
     stats_start: 'input_text.grid_monitor_statistics_start',
+    // Entities of the optional Home Assistant package (home-assistant/packages/grid_monitor.yaml), used by the Meter view.
+    meter_reading: 'sensor.grid_monitor_meter_reading', meter_status: 'sensor.grid_monitor_meter_status', meter_correction: 'sensor.grid_monitor_meter_correction',
+    meter_last_error: 'input_number.grid_monitor_meter_last_error', meter_last_error_percent: 'input_number.grid_monitor_meter_last_error_percent',
+    meter_last_window: 'input_number.grid_monitor_meter_last_window', meter_factor_updated: 'input_boolean.grid_monitor_meter_factor_updated',
+    meter_calibrated_at: 'input_datetime.grid_monitor_meter_calibrated_at',
+    meter_calibrate: 'script.grid_monitor_meter_calibrate', meter_reset: 'script.grid_monitor_meter_reset',
   };
+
+  // Package helpers always use the grid_monitor slug, whatever ESPHome prefix the card is configured with.
+  const PACKAGE_ENTITY_KEYS = new Set([
+    'stats_start', 'meter_reading', 'meter_status', 'meter_correction', 'meter_last_error', 'meter_last_error_percent',
+    'meter_last_window', 'meter_factor_updated', 'meter_calibrated_at', 'meter_calibrate', 'meter_reset',
+  ]);
+  // Printed on the meter's faceplate; the LED flashes at this rate per kWh. The visible rate is limited so it stays readable.
+  const METER_IMPULSES_PER_KWH = 6400;
+  const METER_LED_MAX_HZ = 8;
+  const METER_LED_MAX_PERIOD_S = 20;
+  const METER_INTEGER_DRUMS = 6;
+  const METER_DRUM_CELL = 52;
 
   const SETTING_ENTITY_KEYS = new Set(['sag_threshold', 'swell_threshold', 'nominal_voltage', 'tariff_day', 'tariff_night']);
   const TIMESTAMP_ENTITY_KEYS = new Set(['voltage', 'power', 'current', 'uptime']);
@@ -154,6 +172,22 @@
       healthy: 'PZEM онлайн; якість напруги в межах порогів', quality_unknown: 'Якість напруги невідома', alarm_banner: 'Напруга поза заданим діапазоном', offline_banner: 'ESP недоступна',
       pzem_online: 'Дані PZEM доступні', pzem_offline: 'PZEM офлайн', source_unconfirmed: 'Джерело живлення не підтверджене', source_unknown: 'Джерело живлення невідоме', pzem_source_offline: 'PZEM офлайн; джерело живлення невідоме', pzem_offline_banner: 'PZEM не відповідає; джерело живлення невідоме',
       voltage: 'Напруга мережі', sag_state: 'Просідання', swell_state: 'Перенапруга', current: 'Струм', power: 'Потужність', frequency: 'Частота', pf: 'Коеф. потужності', normal: 'Норма', alarm: 'Поза нормою',
+      energy_metric_meter: 'Лічильник', meter_heading: 'Лічильник електроенергії', meter_unit: 'кВт·год',
+      meter_tile_voltage: 'Напруга', meter_tile_current: 'Струм', meter_tile_energy: 'Спожито сьогодні',
+      meter_gear: 'Звірити з реальним лічильником', meter_updated: 'Оновлено',
+      meter_note_ok: 'Показ звірено {date}. Поправка до PZEM: {corr}.', meter_note_not_calibrated: 'Показ ще не звірено: на барабані показ PZEM. Натисніть шестерню й введіть показ реального лічильника.',
+      meter_note_pzem_reset: 'Лічильник PZEM скинуто: введіть поточний показ реального лічильника через шестерню.', meter_note_waiting: 'Очікуємо дані PZEM…',
+      meter_note_package: 'Не знайдено сутностей пакета Home Assistant (home-assistant/packages/grid_monitor.yaml). На барабані показ PZEM, звірка недоступна.',
+      meter_dialog_title: 'Звірка з реальним лічильником', meter_dialog_hint: 'Введіть показ лічильника в кВт·год так, як на барабані, з десятими. Поправку розрахує Home Assistant.',
+      meter_dialog_input: 'Показ реального лічильника, кВт·год', meter_dialog_estimate: 'Показ картки зараз', meter_dialog_correction: 'Поточна поправка', meter_dialog_last: 'Остання звірка',
+      meter_dialog_last_diff: 'Різниця тоді', meter_dialog_never: 'ще не було', meter_dialog_diff: 'Різниця з показом картки',
+      meter_dialog_save: 'Зберегти показ', meter_dialog_reset: 'Скинути звірку', meter_dialog_saving: 'Зберігаємо…', meter_dialog_close: 'Закрити',
+      meter_reset_title: 'Скинути звірку?', meter_reset_message: 'Поправка повернеться до 1, а показ знову стане показом PZEM, доки ви не введете показ реального лічильника.',
+      meter_invalid: 'Введіть число, наприклад 36180,2.', meter_error: 'Home Assistant не прийняв показ',
+      meter_result_first: 'Точку відліку збережено. Поправка з’явиться після наступної звірки, коли PZEM порахує щонайменше {min} кВт·год.',
+      meter_result_updated: 'Готово. Різниця була {diff} кВт·год ({pct}). Нова поправка: {corr}.',
+      meter_result_kept: 'Показ збережено, поправку не змінено: між звірками замало енергії (було {window} кВт·год, потрібно щонайменше {min}). Різниця: {diff} кВт·год ({pct}).',
+      meter_result_saved: 'Показ збережено.',
       chart_title: 'Детальний графік', energy_chart_title: 'Споживання електроенергії', cost_chart_title: 'Вартість електроенергії', energy_metric_group: 'Показати', energy_metric_energy: 'Енергія', energy_metric_cost: 'Вартість', energy_selected_interval: 'Вибраний інтервал', chart_period: 'Період графіків', since: 'Період', stats_title: 'Статистика', stats_start_label: 'Початок статистики',
       stats_hint: 'Оберіть дату й час: графіки та мінімум/максимум рахуватимуться від цього моменту. Без значення діють добові дані.', stats_shared_hint: 'Для синхронізації між пристроями потрібен helper input_text.grid_monitor_statistics_start.', stats_sync_saved: 'Збережено в Home Assistant; налаштування синхронізується між пристроями.', stats_sync_missing: 'Helper не знайдено: значення діє лише до перезавантаження. Створіть його кнопкою нижче або ввімкніть пакет.',
       stats_create_helper: 'Створити helper', stats_create_helper_confirm: 'Створити input_text.grid_monitor_statistics_start у Home Assistant? Потрібні права адміністратора. Після створення виберіть дату початку й натисніть «Застосувати».', stats_helper_created: 'Helper створено. Тепер виберіть дату початку статистики й натисніть «Застосувати», щоб зберегти її в Home Assistant.', stats_helper_error: 'Не вдалося створити helper. Переконайтеся, що ви ввійшли як адміністратор. Або створіть Text helper вручну в Settings → Devices & services → Helpers.',
@@ -228,6 +262,22 @@
       healthy: 'PZEM online; voltage is within configured thresholds', quality_unknown: 'Voltage quality is unknown', alarm_banner: 'Voltage is outside the configured range', offline_banner: 'ESP is offline',
       pzem_online: 'PZEM data available', pzem_offline: 'PZEM offline', source_unconfirmed: 'Power source is not confirmed', source_unknown: 'Power source unknown', pzem_source_offline: 'PZEM offline; power source unknown', pzem_offline_banner: 'PZEM is not responding; power source is unknown',
       voltage: 'Grid voltage', sag_state: 'Sag', swell_state: 'Swell', current: 'Current', power: 'Power', frequency: 'Frequency', pf: 'Power factor', normal: 'Normal', alarm: 'Out of range',
+      energy_metric_meter: 'Meter', meter_heading: 'Electricity meter', meter_unit: 'kWh',
+      meter_tile_voltage: 'Voltage', meter_tile_current: 'Current', meter_tile_energy: 'Used today',
+      meter_gear: 'Verify against the real meter', meter_updated: 'Updated',
+      meter_note_ok: 'Reading verified {date}. Correction to PZEM: {corr}.', meter_note_not_calibrated: 'The reading is not verified yet: the drum shows the PZEM total. Press the gear and enter your real meter reading.',
+      meter_note_pzem_reset: 'The PZEM counter was reset: enter the current real meter reading with the gear.', meter_note_waiting: 'Waiting for PZEM data…',
+      meter_note_package: 'The Home Assistant package entities were not found (home-assistant/packages/grid_monitor.yaml). The drum shows the PZEM total; verification is unavailable.',
+      meter_dialog_title: 'Verify against the real meter', meter_dialog_hint: 'Enter the meter reading in kWh as shown on the drum, with tenths. Home Assistant calculates the correction.',
+      meter_dialog_input: 'Real meter reading, kWh', meter_dialog_estimate: 'Card reading now', meter_dialog_correction: 'Current correction', meter_dialog_last: 'Last verification',
+      meter_dialog_last_diff: 'Difference then', meter_dialog_never: 'never', meter_dialog_diff: 'Difference from the card reading',
+      meter_dialog_save: 'Save reading', meter_dialog_reset: 'Reset verification', meter_dialog_saving: 'Saving…', meter_dialog_close: 'Close',
+      meter_reset_title: 'Reset the verification?', meter_reset_message: 'The correction returns to 1 and the reading shows the PZEM total again until you enter a real meter reading.',
+      meter_invalid: 'Enter a number, for example 36180.2.', meter_error: 'Home Assistant rejected the reading',
+      meter_result_first: 'The reference point is saved. A correction appears after the next verification, once PZEM has counted at least {min} kWh.',
+      meter_result_updated: 'Done. The difference was {diff} kWh ({pct}). New correction: {corr}.',
+      meter_result_kept: 'Reading saved, correction unchanged: too little energy between verifications ({window} kWh, at least {min} needed). Difference: {diff} kWh ({pct}).',
+      meter_result_saved: 'Reading saved.',
       chart_title: 'Detailed chart', energy_chart_title: 'Electricity consumption', cost_chart_title: 'Electricity cost', energy_metric_group: 'Show', energy_metric_energy: 'Energy', energy_metric_cost: 'Cost', energy_selected_interval: 'Selected interval', chart_period: 'Chart period', since: 'Period', stats_title: 'Statistics', stats_start_label: 'Statistics start',
       stats_hint: 'Pick a date and time: charts and min/max will be calculated from that moment. Empty means daily values.', stats_shared_hint: 'To sync this setting across devices, the input_text.grid_monitor_statistics_start helper is required.', stats_sync_saved: 'Saved in Home Assistant; this setting syncs across devices.', stats_sync_missing: 'Helper not found: this setting lasts only until reload. Create it with the button below or enable the package.',
       stats_create_helper: 'Create helper', stats_create_helper_confirm: 'Create input_text.grid_monitor_statistics_start in Home Assistant? Administrator permissions are required. After creation, select the statistics start date and press Apply.', stats_helper_created: 'The helper was created. Select a statistics start date and press Apply to save it in Home Assistant.', stats_helper_error: 'Could not create the helper. Make sure you are signed in as a Home Assistant administrator, or create a Text helper manually under Settings → Devices & services → Helpers.',
@@ -962,6 +1012,7 @@
       this._historyRange = 'hour';
       this._energyHistoryRange = 'day';
       this._energyChartMetric = 'energy_total';
+      this._energyMeterOpen = false;
       this._energySelectedBar = null;
       this._energyCustomRange = null;
       this._energyReturnRange = 'day';
@@ -1389,7 +1440,7 @@
       const entities = { ...DEFAULTS };
       if (prefix !== 'grid_monitor') {
         Object.keys(entities).forEach((key) => {
-          if (key !== 'stats_start') entities[key] = entities[key].replace('grid_monitor', prefix);
+          if (!PACKAGE_ENTITY_KEYS.has(key)) entities[key] = entities[key].replace('grid_monitor', prefix);
         });
       }
       Object.assign(entities, config.entities || {});
@@ -1537,7 +1588,7 @@
       let plan = null;
       const defId = DEFAULTS[key];
       if (defId) {
-        const prefix = key === 'stats_start' ? 'grid_monitor' : config?.prefix || 'grid_monitor';
+        const prefix = PACKAGE_ENTITY_KEYS.has(key) ? 'grid_monitor' : config?.prefix || 'grid_monitor';
         const domain = defId.split('.')[0];
         const suffix = defId.split('.').slice(1).join('.').replace(/^grid_monitor_/, '');
         const aliases = ALIAS_SUFFIXES[key] || [];
@@ -5309,9 +5360,9 @@
         stats.innerHTML = this._chartStatsHtml(metricKey, this._energyHistory[metricKey], 'energy');
       }
       const title = this.shadowRoot.querySelector('[data-energy-chart-title]');
-      if (title) title.textContent = this._t(metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title');
+      if (title) title.textContent = this._t(this._energyMeterOpen ? 'meter_heading' : metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title');
       this.shadowRoot.querySelectorAll('[data-energy-metric]').forEach((button) => {
-        const active = button.dataset.energyMetric === metricKey;
+        const active = !this._energyMeterOpen && button.dataset.energyMetric === metricKey;
         button.classList.toggle('active', active);
         button.setAttribute('aria-pressed', String(active));
       });
@@ -5761,14 +5812,402 @@
     _energyChartControlsHtml() {
       const metric = this._energyChartMetric || 'energy_total';
       const metrics = [['energy_total', 'energy_metric_energy'], ['cost_total', 'energy_metric_cost']]
-        .map(([key, label]) => `<button type="button" class="period-button ${metric === key ? 'active' : ''}" data-energy-metric="${key}" aria-pressed="${metric === key}">${this._escape(this._t(label))}</button>`).join('');
+        .map(([key, label]) => `<button type="button" class="period-button ${!this._energyMeterOpen && metric === key ? 'active' : ''}" data-energy-metric="${key}" aria-pressed="${!this._energyMeterOpen && metric === key}">${this._escape(this._t(label))}</button>`).join('');
       const periods = ['hour', 'day', 'week', 'month'].map((period) => `<button type="button" class="period-button ${this._energyHistoryRange === period ? 'active' : ''}" data-energy-period="${period}" aria-pressed="${this._energyHistoryRange === period}">${this._escape(this._t(period))}</button>`).join('');
-      return `<div class="periods chart-metric-periods" role="group" aria-label="${this._escape(this._t('energy_metric_group'))}">${metrics}</div><div class="periods chart-range-periods" role="group" aria-label="${this._escape(this._t('chart_period'))}">${periods}${this._chartDateRangeHtml('energy')}</div>`;
+      const meterOpen = Boolean(this._energyMeterOpen);
+      const meterButton = `<button type="button" class="period-button ${meterOpen ? 'active' : ''}" data-energy-meter-toggle aria-pressed="${meterOpen}">${this._escape(this._t('energy_metric_meter'))}</button>`;
+      return `<div class="periods chart-metric-periods" data-energy-metrics role="group" aria-label="${this._escape(this._t('energy_metric_group'))}">${metrics}${meterButton}</div><div class="periods chart-range-periods" role="group" aria-label="${this._escape(this._t('chart_period'))}">${periods}${this._chartDateRangeHtml('energy')}</div>`;
     }
 
     _energyChart(metricKey = this._energyChartMetric || 'energy_total') {
-      const title = metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title';
-      return `<section class="card chart-card energy-history-card"><div class="chart-head"><h2><span class="chart-icon">${this._svg('chart')}</span><span data-energy-chart-title>${this._escape(this._t(title))}</span></h2>${this._energyChartControlsHtml()}</div><div class="chart-stats" data-energy-stats="${metricKey}">${this._chartStatsHtml(metricKey, this._energyHistory[metricKey], 'energy')}</div><div class="chart-plot energy-chart-plot" data-energy-plot="${metricKey}">${this._energyBarSvg(metricKey, this._energyHistory[metricKey], this._energyHistoryLoading[metricKey])}</div><div class="energy-selection" data-energy-selection role="status" aria-live="polite">${this._energyBarSelectionHtml(metricKey)}</div></section>`;
+      const title = this._energyMeterOpen ? 'meter_heading' : metricKey === 'energy_total' ? 'energy_chart_title' : 'cost_chart_title';
+      return `<section class="card chart-card energy-history-card${this._energyMeterOpen ? ' meter-mode' : ''}"><div class="chart-head"><h2><span class="chart-icon">${this._svg('chart')}</span><span data-energy-chart-title>${this._escape(this._t(title))}</span></h2>${this._energyChartControlsHtml()}</div><div class="chart-stats" data-energy-stats="${metricKey}">${this._chartStatsHtml(metricKey, this._energyHistory[metricKey], 'energy')}</div><div class="chart-plot energy-chart-plot" data-energy-plot="${metricKey}">${this._energyBarSvg(metricKey, this._energyHistory[metricKey], this._energyHistoryLoading[metricKey])}</div><div class="energy-selection" data-energy-selection role="status" aria-live="polite">${this._energyBarSelectionHtml(metricKey)}</div>${this._energyMeterViewHtml()}</section>`;
+    }
+
+    // ---------- Meter view (Energy tab) ----------
+    // The card only shows the reading and sends the typed value to Home Assistant; the correction is calculated by the package script.
+
+    _meterPackageReady() { return Boolean(this._state('meter_status')); }
+
+    // What the drums show: the verified reading while it is valid, otherwise the plain PZEM total.
+    _meterValue() {
+      const verified = this._num('meter_reading');
+      if (this._raw('meter_status') === 'ok' && verified !== null) return { value: verified, verified: true };
+      return { value: this._num('energy_total'), verified: false };
+    }
+
+    // Position of every drum in digits (0..10). The red tenths drum rolls continuously; each higher drum only moves
+    // while the drum below it passes from 9 to 0, like the mechanical register it imitates.
+    _meterDrumTargets(value) {
+      const safe = Number.isFinite(value) ? Math.min(Math.max(value, 0), 999999.9) : 0;
+      const tenths = safe * 10;
+      const positions = [tenths % 10];
+      for (let index = 1; index <= METER_INTEGER_DRUMS; index += 1) {
+        const digit = Math.floor(tenths / 10 ** index) % 10;
+        positions.push(digit + Math.min(Math.max(positions[index - 1] - 9, 0), 1));
+      }
+      return positions;
+    }
+
+    _meterDrumsSvg(positions) {
+      const windowY = 124;
+      const drums = [];
+      for (let slot = 0; slot <= METER_INTEGER_DRUMS; slot += 1) {
+        const index = slot < METER_INTEGER_DRUMS ? METER_INTEGER_DRUMS - slot : 0;
+        const red = index === 0;
+        const x = red ? 374 : 128 + slot * 41;
+        const width = red ? 44 : 38;
+        const position = positions[index];
+        const cells = Array.from({ length: 20 }, (_, cell) => `<text x="${x + width / 2}" y="${windowY + cell * METER_DRUM_CELL + 39}" text-anchor="middle">${cell % 10}</text>`).join('');
+        drums.push(`<clipPath id="mtDrumClip${index}"><rect x="${x}" y="${windowY}" width="${width}" height="${METER_DRUM_CELL}"/></clipPath>
+          <g clip-path="url(#mtDrumClip${index})"><rect x="${x}" y="${windowY}" width="${width}" height="${METER_DRUM_CELL}" fill="${red ? 'url(#mtRed)' : '#0d0e11'}"/>
+            <g class="drum-strip" data-drum="${index}" data-pos="${position}" style="transform:translateY(${-position * METER_DRUM_CELL}px)">${cells}</g>
+            <rect x="${x}" y="${windowY}" width="${width}" height="${METER_DRUM_CELL}" fill="url(#mtCylinder)"/></g>`);
+      }
+      return drums.join('');
+    }
+
+    _meterBarcode() {
+      // A fixed pseudo-random pattern, so the faceplate looks the same on every render.
+      let seed = 7;
+      const next = (max) => { seed = (seed * 48271) % 2147483647; return 1 + (seed % max); };
+      const bars = [];
+      let x = 122;
+      while (x < 330) {
+        const bar = next(4) + 1;
+        if (x + bar > 330) break;
+        bars.push(`<rect x="${x}" y="304" width="${bar}" height="48"/>`);
+        x += bar + next(3) + 1;
+      }
+      return bars.join('');
+    }
+
+    _meterSvg(positions) {
+      const model = this._escape(this._config?.meter_model || 'НІК 2102-02');
+      const serial = this._escape(this._config?.meter_serial || '0000000');
+      const ribs = (x) => Array.from({ length: 32 }, (_, i) => `<line x1="${x}" x2="${x + 52}" y1="${60 + i * 12.5}" y2="${60 + i * 12.5}"/>`).join('');
+      return `<svg class="meter-svg" viewBox="0 0 640 500" role="img" aria-label="${this._escape(this._t('meter_heading'))}" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="mtGlass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fc4ff" stop-opacity=".78"/><stop offset=".5" stop-color="#2c78d0" stop-opacity=".55"/><stop offset="1" stop-color="#4fa4ff" stop-opacity=".72"/></linearGradient>
+          <linearGradient id="mtSteel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3f5f7"/><stop offset=".35" stop-color="#cfd5db"/><stop offset=".62" stop-color="#e4e8ec"/><stop offset="1" stop-color="#a9b2bb"/></linearGradient>
+          <linearGradient id="mtSheen" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".45" stop-color="#fff" stop-opacity=".5"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>
+          <linearGradient id="mtCylinder" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".82"/><stop offset=".24" stop-color="#000" stop-opacity="0"/><stop offset=".76" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".82"/></linearGradient>
+          <linearGradient id="mtRed" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e0262d"/><stop offset="1" stop-color="#9c1118"/></linearGradient>
+          <linearGradient id="mtGlare" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".42" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+          <radialGradient id="mtBrass" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff0b0"/><stop offset=".5" stop-color="#c79a2c"/><stop offset="1" stop-color="#6b4a0b"/></radialGradient>
+          <radialGradient id="mtLead" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#e8ecef"/><stop offset=".6" stop-color="#8f99a2"/><stop offset="1" stop-color="#4d555d"/></radialGradient>
+          <radialGradient id="mtLedLens" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#7a2a2e"/><stop offset="1" stop-color="#2a0b0d"/></radialGradient>
+          <radialGradient id="mtLedLight" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#ffd9d0"/><stop offset=".35" stop-color="#ff3b30"/><stop offset="1" stop-color="#b80f0f"/></radialGradient>
+          <radialGradient id="mtLedHalo"><stop offset="0" stop-color="#ff3b30" stop-opacity=".75"/><stop offset="1" stop-color="#ff3b30" stop-opacity="0"/></radialGradient>
+          <pattern id="mtBrushed" width="4" height="4" patternUnits="userSpaceOnUse"><line x1="0" x2="4" y1="1" y2="1" stroke="#fff" stroke-opacity=".16"/><line x1="0" x2="4" y1="3" y2="3" stroke="#000" stroke-opacity=".05"/></pattern>
+        </defs>
+        <rect x="14" y="14" width="612" height="472" rx="46" fill="url(#mtGlass)" stroke="#bfe2ff" stroke-opacity=".75" stroke-width="2"/>
+        <rect x="26" y="26" width="588" height="448" rx="36" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="2"/>
+        <g stroke="#e9f6ff" stroke-opacity=".38" stroke-width="2">${ribs(32)}${ribs(556)}</g>
+        <rect x="92" y="40" width="456" height="420" rx="24" fill="url(#mtSteel)" stroke="#6e7882" stroke-width="2"/>
+        <rect x="92" y="40" width="456" height="420" rx="24" fill="url(#mtBrushed)"/>
+        <rect x="92" y="40" width="456" height="420" rx="24" fill="url(#mtSheen)" opacity=".55"/>
+        <rect x="100" y="48" width="440" height="404" rx="18" fill="none" stroke="#fff" stroke-opacity=".5"/>
+        <g class="meter-seal" fill="none" stroke="#b86f3a" stroke-width="2.2"><path d="M96 262 C84 238 64 236 60 252"/><path d="M544 262 C556 238 576 236 580 252"/></g>
+        <g><circle cx="60" cy="256" r="19" fill="url(#mtLead)" stroke="#39414a" stroke-width="2"/><circle cx="60" cy="256" r="11" fill="none" stroke="#39414a" stroke-opacity=".6"/><circle cx="580" cy="256" r="19" fill="url(#mtLead)" stroke="#39414a" stroke-width="2"/><circle cx="580" cy="256" r="11" fill="none" stroke="#39414a" stroke-opacity=".6"/></g>
+        <g stroke="#3d2a07" stroke-width="2"><circle cx="98" cy="264" r="14" fill="url(#mtBrass)"/><path d="M89 264h18M98 255v18"/><circle cx="542" cy="264" r="14" fill="url(#mtBrass)"/><path d="M533 264h18M542 255v18"/></g>
+        <g class="meter-text" fill="#1c222a">
+          <text x="122" y="94" font-size="31" font-weight="800">${model}</text>
+          <text x="530" y="82" font-size="13" text-anchor="end" font-weight="600">ОДНОФАЗНИЙ</text><text x="530" y="99" font-size="13" text-anchor="end" font-weight="600">ЛІЧИЛЬНИК</text>
+        </g>
+        <rect x="122" y="116" width="304" height="64" rx="4" fill="#050506" stroke="#2b2f35" stroke-width="2"/>
+        <g class="meter-drums">${this._meterDrumsSvg(positions)}</g>
+        <line x1="373" x2="373" y1="118" y2="178" stroke="#fff" stroke-opacity=".85" stroke-width="2"/>
+        <rect x="122" y="116" width="304" height="64" rx="4" fill="url(#mtGlare)"/>
+        <text class="meter-text" x="446" y="164" font-size="30" font-weight="800" fill="#1c222a">kW·h</text>
+        <g class="meter-text" fill="#1c222a" font-weight="700"><text x="122" y="232" font-size="25">220 V</text><text x="214" y="232" font-size="25">5(60) A</text><text x="320" y="232" font-size="25">50 Hz</text><text x="122" y="278" font-size="21">ГОСТ 30207</text></g>
+        <g fill="none" stroke="#1c222a" stroke-width="2.4" stroke-linejoin="round">
+          <circle cx="262" cy="270" r="14"/><path d="M262 260l2.8 7 7.4.4-5.8 4.6 2 7.2-6.4-4-6.4 4 2-7.2-5.8-4.6 7.4-.4z" stroke-width="1.4"/>
+          <rect x="296" y="256" width="28" height="28"/><rect x="302" y="262" width="16" height="16"/>
+          <path d="M348 256l4.2 9.6 10.4 1-7.8 7 2.4 10.2-9.2-5.4-9.2 5.4 2.4-10.2-7.8-7 10.4-1z"/><text x="348" y="276" font-size="13" font-weight="800" text-anchor="middle" fill="#1c222a" stroke="none">1</text>
+          <circle cx="394" cy="270" r="14"/><circle cx="394" cy="270" r="5"/>
+          <path d="M424 276c0-10 9-16 18-12 5 2 6 8 2 11-4 3-9 1-9-3"/>
+        </g>
+        <g fill="#14181d">${this._meterBarcode()}</g>
+        <text class="meter-text" x="122" y="374" font-size="15" font-weight="600" fill="#1c222a">№ ${serial}</text>
+        <circle cx="468" cy="304" r="22" fill="url(#mtLedHalo)" class="meter-led-light" data-role="meter-led-halo"/>
+        <circle cx="468" cy="304" r="9.5" fill="url(#mtLedLens)" stroke="#4a1114" stroke-width="1.5"/>
+        <circle cx="468" cy="304" r="8.2" fill="url(#mtLedLight)" class="meter-led-light" data-role="meter-led"/>
+        <g class="meter-text" fill="#1c222a" font-weight="700"><text x="418" y="346" font-size="17">Земля</text><text x="418" y="376" font-size="17">Реверс</text></g>
+        <g fill="url(#mtLead)" stroke="#3d454d" stroke-width="1.6"><circle cx="520" cy="341" r="8"/><circle cx="520" cy="371" r="8"/></g>
+        <line x1="414" x2="528" y1="386" y2="386" stroke="#1c222a" stroke-width="1.6"/>
+        <text class="meter-text" x="414" y="412" font-size="15" font-weight="800" fill="#1c222a">6400 imp/kW·h</text>
+        <text class="meter-text" x="122" y="438" font-size="14" font-weight="600" fill="#1c222a">Вироблено в Україні</text>
+      </svg>`;
+    }
+
+    _energyMeterViewHtml() {
+      const { value } = this._meterValue();
+      const positions = this._meterDrumTargets(value);
+      const tile = (icon, key, digits, label) => `<div class="meter-tile"><span class="meter-tile-icon">${this._svg(icon)}</span><b data-value-key="${key}" data-value-digits="${digits}">${this._escape(this._formatted(key, digits))}</b><span>${this._escape(this._t(label))}</span></div>`;
+      return `<div class="energy-meter-view" data-energy-meter-view${this._energyMeterOpen ? '' : ' hidden'}>
+        <div class="meter-status"><div class="connection unknown" data-role="meter-connection"><span class="dot"></span><strong></strong><small data-role="meter-updated"></small></div></div>
+        <div class="meter-case">${this._meterSvg(positions)}<button type="button" class="meter-gear" data-meter-gear aria-label="${this._escape(this._t('meter_gear'))}" title="${this._escape(this._t('meter_gear'))}">${this._svg('gear')}</button></div>
+        <div class="meter-tiles">${tile('bolt', 'voltage', 0, 'meter_tile_voltage')}${tile('current', 'current', 1, 'meter_tile_current')}${tile('energy', 'energy_today', 2, 'meter_tile_energy')}</div>
+        <p class="meter-note" data-role="meter-note" role="status"></p>
+      </div>`;
+    }
+
+    _setMeterDrum(strip, position, animate) {
+      strip.style.transition = animate ? '' : 'none';
+      strip.style.transform = `translateY(${-position * METER_DRUM_CELL}px)`;
+      strip.dataset.pos = String(position);
+      if (!animate) strip.getBoundingClientRect();
+    }
+
+    _setMeterDrums(positions, animate) {
+      this.shadowRoot.querySelectorAll('[data-energy-meter-view] .drum-strip').forEach((strip) => {
+        const target = positions[Number(strip.dataset.drum)];
+        if (!Number.isFinite(target)) return;
+        window.clearTimeout(strip._meterNormalize);
+        let previous = Number(strip.dataset.pos);
+        if (previous >= 10) {
+          // A previous 9 -> 0 roll is still parked on the second copy of the digits: swap to the equal position first.
+          previous -= 10;
+          this._setMeterDrum(strip, previous, false);
+        }
+        if (animate && previous >= 9 && target < previous - 5) {
+          // Keep rolling forward through 9 -> 0 instead of spinning back, then swap to the equal position without animation.
+          this._setMeterDrum(strip, target + 10, true);
+          strip._meterNormalize = window.setTimeout(() => this._setMeterDrum(strip, target, false), 1600);
+          return;
+        }
+        this._setMeterDrum(strip, target, animate);
+      });
+    }
+
+    // The LED flashes METER_IMPULSES_PER_KWH times per kWh: the higher the load, the faster it blinks.
+    _meterLedRate() {
+      const power = this._num('power');
+      const kilowatts = Number.isFinite(power) && power > 0 ? power / 1000 : 0;
+      if (kilowatts <= 0) return 0;
+      return Math.min(METER_LED_MAX_HZ, Math.max(1 / METER_LED_MAX_PERIOD_S, (kilowatts * METER_IMPULSES_PER_KWH) / 3600));
+    }
+
+    _updateMeterLed() {
+      const rate = this._meterLedRate();
+      this.shadowRoot.querySelectorAll('[data-energy-meter-view] .meter-led-light').forEach((light) => {
+        light.classList.toggle('blinking', rate > 0);
+        if (rate > 0) light.style.setProperty('--meter-led-period', `${(1 / rate).toFixed(3)}s`);
+      });
+    }
+
+    _meterNumber(value, digits = 1, signed = false) {
+      if (!Number.isFinite(value)) return '—';
+      const text = Math.abs(value).toLocaleString(this._locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+      if (!signed) return value < 0 ? `−${text}` : text;
+      return `${value < 0 ? '−' : '+'}${text}`;
+    }
+
+    _meterVerifiedAt() {
+      const raw = this._raw('meter_calibrated_at');
+      if (!raw || raw === 'unknown' || raw === 'unavailable') return '';
+      const time = Date.parse(String(raw).replace(' ', 'T'));
+      return Number.isFinite(time) ? new Date(time).toLocaleString(this._locale(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : String(raw);
+    }
+
+    _meterNoteText() {
+      if (!this._meterPackageReady()) return this._t('meter_note_package');
+      const status = this._raw('meter_status');
+      if (status === 'not_calibrated') return this._t('meter_note_not_calibrated');
+      if (status === 'pzem_reset') return this._t('meter_note_pzem_reset');
+      if (status !== 'ok') return this._t('meter_note_waiting');
+      const correction = this._num('meter_correction');
+      return this._t('meter_note_ok').replace('{date}', this._meterVerifiedAt() || '—').replace('{corr}', `${this._meterNumber(correction, 2, true)}%`);
+    }
+
+    _updateMeter(animate = true) {
+      const root = this.shadowRoot.querySelector('[data-energy-meter-view]');
+      if (!root) return;
+      const esp = this._effectiveEspStatus();
+      const online = esp === 'on';
+      const connection = root.querySelector('[data-role="meter-connection"]');
+      if (connection) {
+        connection.className = `connection ${online ? 'online' : esp === 'off' ? 'offline' : 'unknown'}`;
+        connection.querySelector('strong').textContent = online ? this._t('online') : esp === 'off' ? this._t('offline') : this._t('unknown');
+        connection.querySelector('small').textContent = `${this._t('meter_updated')}: ${this._updatedTime()}`;
+      }
+      const { value } = this._meterValue();
+      this._setMeterDrums(this._meterDrumTargets(value), animate);
+      root.classList.toggle('meter-no-value', !Number.isFinite(value));
+      const note = root.querySelector('[data-role="meter-note"]');
+      if (note) note.textContent = this._meterNoteText();
+      this._updateMeterLed();
+    }
+
+    _setEnergyMeterOpen(open) {
+      if (this._energyMeterOpen === open) return;
+      this._energyMeterOpen = open;
+      const card = this.shadowRoot.querySelector('.energy-history-card');
+      if (!card) return;
+      card.classList.toggle('meter-mode', open);
+      const view = card.querySelector('[data-energy-meter-view]');
+      if (view) view.hidden = !open;
+      const toggle = card.querySelector('[data-energy-meter-toggle]');
+      if (toggle) {
+        toggle.classList.toggle('active', open);
+        toggle.setAttribute('aria-pressed', String(open));
+      }
+      if (open) this._updateMeter(false);
+      this._refreshEnergyCharts();
+      if (!open) {
+        this._ensureEnergyHistory();
+        this._queueChartMeasure();
+      }
+    }
+
+    _parseMeterReading(text) {
+      const cleaned = String(text ?? '').replace(/[\s\u00a0]/g, '').replace(',', '.');
+      if (!/^\d+(\.\d{1,3})?$/.test(cleaned)) return null;
+      const value = Number(cleaned);
+      return Number.isFinite(value) && value >= 0 && value <= 9999999 ? value : null;
+    }
+
+    _meterDialogFacts() {
+      const ok = this._raw('meter_status') === 'ok';
+      const never = this._t('meter_dialog_never');
+      const lastDiff = this._num('meter_last_error');
+      const lastPct = this._num('meter_last_error_percent');
+      const verifiedAt = this._meterVerifiedAt();
+      const rows = [
+        [this._t('meter_dialog_estimate'), `${this._meterNumber(this._meterValue().value, 1)} ${this._t('meter_unit')}`],
+        [this._t('meter_dialog_correction'), ok ? `${this._meterNumber(this._num('meter_correction'), 2, true)}%` : '—'],
+        [this._t('meter_dialog_last'), verifiedAt || never],
+      ];
+      if (verifiedAt && lastDiff !== null) rows.push([this._t('meter_dialog_last_diff'), `${this._meterNumber(lastDiff, 2, true)} ${this._t('meter_unit')} (${this._meterNumber(lastPct, 2, true)}%)`]);
+      return rows.map(([label, value]) => `<div><dt>${this._escape(label)}</dt><dd>${this._escape(value)}</dd></div>`).join('');
+    }
+
+    _meterResultText(before) {
+      const minWindow = Number(this._state('meter_status')?.attributes?.min_window_kwh);
+      const diff = `${this._meterNumber(this._num('meter_last_error'), 2, true)}`;
+      const pct = `${this._meterNumber(this._num('meter_last_error_percent'), 2, true)}%`;
+      const corr = `${this._meterNumber(this._num('meter_correction'), 2, true)}%`;
+      const min = Number.isFinite(minWindow) ? String(minWindow) : '10';
+      if (before.status !== 'ok') return this._t('meter_result_first').replace('{min}', min);
+      if (this._raw('meter_factor_updated') === 'on') return this._t('meter_result_updated').replace('{diff}', diff).replace('{pct}', pct).replace('{corr}', corr);
+      return this._t('meter_result_kept').replace('{window}', this._meterNumber(this._num('meter_last_window'), 1)).replace('{min}', min).replace('{diff}', diff).replace('{pct}', pct);
+    }
+
+    _meterService(key) {
+      const [domain, service] = String(this._entity(key)).split('.');
+      return domain && service ? { domain, service } : null;
+    }
+
+    async _waitForMeterVerification(previousStamp) {
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        if (this._raw('meter_calibrated_at') !== previousStamp) return true;
+        await new Promise((resolve) => window.setTimeout(resolve, 120));
+      }
+      return false;
+    }
+
+    _openMeterDialog() {
+      if (this._dialogResolver) this._finishDialog(false);
+      const ready = this._meterPackageReady() && Boolean(this._state('meter_calibrate'));
+      return new Promise((resolve) => {
+        this._dialogResolver = resolve;
+        this._dialogReturnFocus = this.shadowRoot.activeElement;
+        const dialog = document.createElement('div');
+        dialog.className = 'app-dialog-backdrop';
+        dialog.dataset.dialogRoot = '';
+        const ok = this._raw('meter_status') === 'ok';
+        const body = ready
+          ? `<p class="meter-dialog-hint">${this._escape(this._t('meter_dialog_hint'))}</p>
+            <dl class="meter-dialog-facts">${this._meterDialogFacts()}</dl>
+            <label class="meter-dialog-field"><span>${this._escape(this._t('meter_dialog_input'))}</span><input type="text" inputmode="decimal" autocomplete="off" data-meter-input></label>
+            <p class="meter-dialog-preview" data-meter-preview role="status" aria-live="polite"></p>
+            <p class="meter-dialog-error" data-meter-error role="alert" hidden></p>
+            <div class="dialog-actions"><button type="button" class="dialog-button secondary" data-dialog-action="cancel">${this._escape(this._t('dialog_cancel'))}</button><button type="button" class="dialog-button primary" data-meter-save>${this._escape(this._t('meter_dialog_save'))}</button></div>
+            ${this._raw('meter_status') !== 'not_calibrated' ? `<button type="button" class="meter-dialog-reset" data-meter-reset>${this._escape(this._t('meter_dialog_reset'))}</button>` : ''}`
+          : `<p>${this._escape(this._t('meter_note_package'))}</p><div class="dialog-actions"><button type="button" class="dialog-button primary" data-dialog-action="close">${this._escape(this._t('dialog_close'))}</button></div>`;
+        dialog.innerHTML = `<section class="app-dialog meter-dialog" role="dialog" aria-modal="true" aria-labelledby="grid-monitor-dialog-title"><div class="dialog-mark" aria-hidden="true">${this._svg('gear')}</div><h2 id="grid-monitor-dialog-title">${this._escape(this._t('meter_dialog_title'))}</h2><div data-meter-dialog-body>${body}</div></section>`;
+        dialog.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            this._finishDialog(false);
+            return;
+          }
+          if (event.key === 'Enter' && event.target?.matches?.('[data-meter-input]')) {
+            event.preventDefault();
+            dialog.querySelector('[data-meter-save]')?.click();
+            return;
+          }
+          if (event.key !== 'Tab') return;
+          const focusable = [...dialog.querySelectorAll('button:not([disabled]), input:not([disabled])')];
+          if (!focusable.length) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && this.shadowRoot.activeElement === first) { event.preventDefault(); last.focus(); }
+          else if (!event.shiftKey && this.shadowRoot.activeElement === last) { event.preventDefault(); first.focus(); }
+        });
+        const input = () => dialog.querySelector('[data-meter-input]');
+        dialog.addEventListener('input', (event) => {
+          if (!event.target?.matches?.('[data-meter-input]')) return;
+          const preview = dialog.querySelector('[data-meter-preview]');
+          const error = dialog.querySelector('[data-meter-error]');
+          if (error) error.hidden = true;
+          const typed = this._parseMeterReading(event.target.value);
+          const { value: current } = this._meterValue();
+          preview.textContent = typed !== null && ok && Number.isFinite(current)
+            ? `${this._t('meter_dialog_diff')}: ${this._meterNumber(typed - current, 2, true)} ${this._t('meter_unit')}`
+            : '';
+        });
+        dialog.addEventListener('click', async (event) => {
+          const save = event.target.closest?.('[data-meter-save]');
+          const reset = event.target.closest?.('[data-meter-reset]');
+          if (reset) {
+            this._finishDialog(false);
+            const confirmed = await this._showDialog({ title: this._t('meter_reset_title'), message: this._t('meter_reset_message'), confirm: true, confirmLabel: this._t('meter_dialog_reset') });
+            if (!confirmed) return;
+            const target = this._meterService('meter_reset');
+            try {
+              if (!target) throw new Error('missing');
+              await this._hass.callService(target.domain, target.service, {});
+            } catch (error) {
+              await this._showDialog({ title: this._t('dialog_error_title'), message: `${this._t('meter_error')}: ${error?.message || error}` });
+            }
+            return;
+          }
+          if (!save) return;
+          const field = input();
+          const error = dialog.querySelector('[data-meter-error]');
+          const value = this._parseMeterReading(field?.value);
+          if (value === null) {
+            error.textContent = this._t('meter_invalid');
+            error.hidden = false;
+            field?.focus();
+            return;
+          }
+          const target = this._meterService('meter_calibrate');
+          const before = { status: this._raw('meter_status'), stamp: this._raw('meter_calibrated_at') };
+          save.disabled = true;
+          save.textContent = this._t('meter_dialog_saving');
+          try {
+            if (!target) throw new Error('missing');
+            await this._hass.callService(target.domain, target.service, { reading: value });
+          } catch (failure) {
+            error.textContent = `${this._t('meter_error')}: ${failure?.message || failure}`;
+            error.hidden = false;
+            save.disabled = false;
+            save.textContent = this._t('meter_dialog_save');
+            return;
+          }
+          const seen = await this._waitForMeterVerification(before.stamp);
+          const bodyElement = dialog.querySelector('[data-meter-dialog-body]');
+          if (bodyElement) {
+            bodyElement.innerHTML = `<p class="meter-dialog-result" role="status">${this._escape(seen ? this._meterResultText(before) : this._t('meter_result_saved'))}</p><div class="dialog-actions"><button type="button" class="dialog-button primary" data-dialog-action="close">${this._escape(this._t('meter_dialog_close'))}</button></div>`;
+            bodyElement.querySelector('[data-dialog-action]')?.focus();
+          }
+        });
+        this.shadowRoot.append(dialog);
+        (input() || dialog.querySelector('button'))?.focus();
+      });
     }
 
     _energyCoinArt() {
@@ -6129,7 +6568,7 @@
         if (info) this._showDialog({ title: this._t(info.label), message: this._t(info.description), info: true });
         return;
       }
-      const target = event.target?.closest?.('[data-scroll-top], [data-support-open], [data-support-dismiss], [data-support-donate], [data-actions-toggle], [data-firmware-toggle], [data-firmware-select], [data-firmware-copy], [data-firmware-reload], [data-tab], [data-period], [data-energy-period], [data-energy-metric], [data-energy-bar], [data-metric], [data-action], [data-number-save], [data-switch], [data-chart-live], [data-chart-zoom], [data-chart-zoom-apply], [data-chart-range-reset], [data-chart-date-toggle], [data-chart-date-apply], [data-stats-start-apply], [data-stats-start-clear], [data-stats-helper-create], [data-history-delete]');
+      const target = event.target?.closest?.('[data-scroll-top], [data-support-open], [data-support-dismiss], [data-support-donate], [data-actions-toggle], [data-firmware-toggle], [data-firmware-select], [data-firmware-copy], [data-firmware-reload], [data-tab], [data-period], [data-energy-period], [data-energy-metric], [data-energy-meter-toggle], [data-meter-gear], [data-energy-bar], [data-metric], [data-action], [data-number-save], [data-switch], [data-chart-live], [data-chart-zoom], [data-chart-zoom-apply], [data-chart-range-reset], [data-chart-date-toggle], [data-chart-date-apply], [data-stats-start-apply], [data-stats-start-clear], [data-stats-helper-create], [data-history-delete]');
       if (!target) return;
       if (target.dataset.scrollTop !== undefined) { this._scrollPageToTop(); return; }
       if (target.dataset.supportOpen !== undefined) {
@@ -6237,7 +6676,16 @@
         this._ensureHistory();
         return;
       }
+      if (target.dataset.energyMeterToggle !== undefined) {
+        this._setEnergyMeterOpen(!this._energyMeterOpen);
+        return;
+      }
+      if (target.dataset.meterGear !== undefined) {
+        this._openMeterDialog();
+        return;
+      }
       if (target.dataset.energyMetric) {
+        if (this._energyMeterOpen) this._setEnergyMeterOpen(false);
         if (this._energyChartMetric === target.dataset.energyMetric) return;
         this._energyChartMetric = target.dataset.energyMetric;
         this._energySelectedBar = null;
@@ -6512,6 +6960,11 @@
       if (changed.has('two_zone')) this._updateEnergyTwoZone();
       if (changed.has('energy_total') || changed.has('cost_total') || changed.has('energy_today') || changed.has('cost_today')) {
         this._updateValueBindings(new Set(['energy_today', 'cost_today']));
+      }
+      if (this._energyMeterOpen) {
+        const meterKeys = ['power', 'voltage', 'current', 'esp_status', 'esp_connectivity', 'energy_total', 'energy_today', 'meter_reading', 'meter_status', 'meter_correction', 'meter_calibrated_at'];
+        if (meterKeys.some((key) => changed.has(key))) this._updateMeter(true);
+        if (changed.has('voltage') || changed.has('current') || changed.has('energy_today')) this._updateValueBindings(new Set(['voltage', 'current', 'energy_today']));
       }
     }
 
@@ -7192,6 +7645,25 @@
         .actions-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:12px 18px;border:1px solid #ffffff24;border-radius:18px;background:linear-gradient(145deg,#15263b,#0d1b2e);color:#eaf3ff;font:inherit;font-weight:600;cursor:pointer}
         .actions-chevron{width:10px;height:10px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .2s;margin-top:-4px}
         .actions-toggle[aria-expanded="true"] .actions-chevron{transform:rotate(-135deg);margin-top:4px}
+        .energy-meter-view{display:grid;gap:14px;margin-top:6px}.energy-meter-view[hidden]{display:none}
+        .energy-history-card.meter-mode .chart-range-periods,.energy-history-card.meter-mode .chart-stats,.energy-history-card.meter-mode .chart-plot,.energy-history-card.meter-mode .energy-selection{display:none!important}
+        .meter-status{display:flex;justify-content:flex-end}.meter-status .connection{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.meter-status .connection small{display:inline;margin:0}.meter-status .dot{margin:0}
+        .meter-case{position:relative;width:min(100%,560px);margin:0 auto;container-type:inline-size;filter:drop-shadow(0 14px 28px rgba(0,0,0,.45)) drop-shadow(0 0 22px rgba(18,170,255,.25))}
+        .meter-svg{display:block;width:100%;height:auto}.meter-svg text{font-family:Arial,Helvetica,sans-serif}.meter-drums text{fill:#f2f2f2;font-size:42px;font-weight:700;font-family:'Courier New',monospace}.meter-drums [data-drum="0"] text{fill:#fff}
+        .drum-strip{transition:transform 1.2s cubic-bezier(.3,.1,.2,1);will-change:transform}
+        .meter-led-light{opacity:.18}.meter-led-light.blinking{animation:meterBlink var(--meter-led-period,2s) linear infinite}
+        @keyframes meterBlink{0%,38%{opacity:1}39%,100%{opacity:.14}}
+        .meter-gear{position:absolute;left:89%;top:88.5%;width:9.5%;aspect-ratio:1;transform:translate(-50%,-50%);display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:rgba(10,24,44,.82);color:#d9ecff;cursor:pointer;box-shadow:0 0 0 2px rgba(255,255,255,.55),0 4px 10px rgba(0,0,0,.4)}
+        .meter-gear svg{width:62%;height:62%}.meter-gear:hover,.meter-gear:focus-visible{background:var(--blue);color:#fff;outline:none;box-shadow:0 0 0 3px #fff,0 0 16px var(--blue)}
+        .meter-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.meter-tile{display:grid;justify-items:center;gap:4px;padding:12px 8px;border-radius:14px;background:rgba(18,170,255,.08);border:1px solid rgba(18,170,255,.22);text-align:center}
+        .meter-tile-icon{width:24px;height:24px;color:var(--blue)}.meter-tile-icon svg{width:100%;height:100%}.meter-tiles{container-type:inline-size}.meter-tile b{font-size:clamp(13px,4.3cqw,24px);white-space:nowrap}.meter-tile>span:last-child{color:var(--muted);font-size:13px}
+        .meter-note{margin:0;text-align:center;color:var(--muted);font-size:14px;line-height:1.45}
+        .meter-dialog{width:min(92vw,460px)}.meter-dialog-hint,.meter-dialog-preview,.meter-dialog-result{margin:0 0 10px;color:var(--muted);line-height:1.45}.meter-dialog-facts{display:grid;gap:6px;margin:0 0 12px}.meter-dialog-facts div{display:flex;justify-content:space-between;gap:12px}.meter-dialog-facts dt{color:var(--muted)}.meter-dialog-facts dd{margin:0;font-weight:700;text-align:right}
+        .meter-dialog-field{display:grid;gap:6px;margin-bottom:8px}.meter-dialog-field input{font:inherit;font-size:20px;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.45);background:rgba(4,12,26,.8);color:#fff}.meter-dialog-field input:focus{outline:2px solid var(--blue)}
+        .meter-dialog-preview{min-height:1.4em;color:var(--cyan);font-weight:700}.meter-dialog-error{margin:0 0 10px;color:var(--red)}.meter-dialog-error[hidden]{display:none}.meter-dialog-reset{display:block;margin:12px auto 0;background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;font:inherit}
+        .chart-head .periods[data-energy-metrics]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;margin:0}
+        @media (prefers-reduced-motion:reduce){.drum-strip{transition:none}.meter-led-light.blinking{animation:none;opacity:1}}
+        .eco .drum-strip{transition:none}.eco .meter-led-light.blinking{animation:none;opacity:1}
         .actions-body{margin-top:12px}.actions-body[hidden]{display:none}
         @container (max-width:959px){
           .periods.chart-range-periods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch;width:100%;min-width:0;margin:0;padding:4px;gap:4px}
