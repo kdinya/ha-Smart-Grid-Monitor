@@ -111,16 +111,21 @@
   const METER_LED_MAX_HZ = 8;
   const METER_LED_MAX_PERIOD_S = 20;
   const METER_INTEGER_DRUMS = 6;
-  const METER_DRUM_CELL = 52;
   // Faceplate labels of the real meter; each can be overridden in the card options.
   const METER_DEFAULTS = { brand: 'NIK', model: 'НІК 2102-02', serial: '1139421', year: '2011', owner: 'Власність ВАТ «Кіровоградобленерго»' };
-  // Drum window layout inside the 680×460 meter drawing.
-  const METER_DRUM_Y = 108;
-  const METER_DRUM_X0 = 124;
-  const METER_DRUM_STEP = 41;
-  const METER_DRUM_WIDTH = 36;
-  const METER_RED_X = 386;
-  const METER_RED_WIDTH = 48;
+  // The meter drawing uses the proportions of the real NIK 2102-02 (case, faceplate, seals and terminal cover),
+  // in a 1570×1480 coordinate space; the drum window layout below is in the same units.
+  const METER_VIEWBOX = '280 20 1570 1480';
+  const METER_DRUM_CELL = 100;
+  const METER_DRUM_Y = 342;
+  const METER_DRUM_X0 = 688;
+  const METER_DRUM_STEP = 76;
+  const METER_DRUM_WIDTH = 64;
+  const METER_RED_X = 1162;
+  const METER_RED_WIDTH = 88;
+  // Last valid meter readings per ESPHome prefix, shared by every card on the page: a lost PZEM link shows them
+  // instead of blanks or zeros. After a page reload they are read back from Home Assistant's history.
+  const METER_LAST = new Map();
 
   const SETTING_ENTITY_KEYS = new Set(['sag_threshold', 'swell_threshold', 'nominal_voltage', 'tariff_day', 'tariff_night']);
   const TIMESTAMP_ENTITY_KEYS = new Set(['voltage', 'power', 'current', 'uptime']);
@@ -184,7 +189,7 @@
       meter_tile_voltage: 'Напруга', meter_tile_current: 'Струм', meter_tile_power: 'Потужність',
       meter_gear: 'Звірити з реальним лічильником', meter_updated: 'Оновлено',
       meter_note_ok: 'Показ звірено {date}. Поправка до PZEM: {corr}.', meter_note_not_calibrated: 'Показ ще не звірено: на барабані показ PZEM. Натисніть шестерню й введіть показ реального лічильника.',
-      meter_note_waiting: 'Очікуємо дані PZEM…',
+      meter_note_waiting: 'Очікуємо дані PZEM…', meter_note_stale: 'Немає зв’язку з PZEM: показано останні дані ({time}).',
       meter_note_package: 'Прошивка ESP ще без звірки лічильника: в ESPHome Builder натисніть Install для Grid Monitor. До того на барабані показ PZEM.',
       meter_dialog_title: 'Звірка з реальним лічильником', meter_dialog_hint: 'Введіть показ лічильника в кВт·год так, як на барабані, з десятими. Поправку розрахує й збереже ESP.',
       meter_dialog_window: 'Накопичено для поправки', meter_dialog_offline: 'ESP зараз недоступна: звірку можна зберегти, коли вона буде в мережі.',
@@ -283,7 +288,7 @@
       meter_tile_voltage: 'Voltage', meter_tile_current: 'Current', meter_tile_power: 'Power',
       meter_gear: 'Verify against the real meter', meter_updated: 'Updated',
       meter_note_ok: 'Reading verified {date}. Correction to PZEM: {corr}.', meter_note_not_calibrated: 'The reading is not verified yet: the drum shows the PZEM total. Press the gear and enter your real meter reading.',
-      meter_note_waiting: 'Waiting for PZEM data…',
+      meter_note_waiting: 'Waiting for PZEM data…', meter_note_stale: 'No connection to PZEM: showing the last data ({time}).',
       meter_note_package: 'The ESP firmware has no meter verification yet: press Install for Grid Monitor in ESPHome Builder. Until then the drum shows the PZEM total.',
       meter_dialog_title: 'Verify against the real meter', meter_dialog_hint: 'Enter the meter reading in kWh as shown on the drum, with tenths. The ESP calculates and stores the correction.',
       meter_dialog_window: 'Counted for the correction', meter_dialog_offline: 'The ESP is offline: the verification can be saved once it is back online.',
@@ -5884,10 +5889,136 @@
     }
 
     // What the drums show: the verified reading while it is valid, otherwise the plain PZEM total.
+    // Without data (ESP or PZEM unreachable) the drums stay on the last reading instead of rolling back to zero.
     _meterValue() {
       const verified = this._num('meter_reading');
-      if (this._raw('meter_status') === 'ok' && verified !== null) return { value: verified, verified: true };
-      return { value: this._num('energy_total'), verified: false };
+      let live = null;
+      if (this._raw('meter_status') === 'ok' && verified !== null) live = { value: verified, verified: true };
+      else {
+        const total = this._num('energy_total');
+        if (total !== null) live = { value: total, verified: false };
+      }
+      const last = this._meterLast();
+      const cached = typeof last.drum === 'number' && Number.isFinite(last.drum) ? last.drum : null;
+      if (live && (live.value > 0 || cached === null)) {
+        this._meterRemember({ drum: live.value, drum_verified: live.verified });
+        return { ...live, stale: false };
+      }
+      if (cached !== null) return { value: cached, verified: last.drum_verified === true, stale: true };
+      return { value: live ? live.value : null, verified: false, stale: !live };
+    }
+
+    _meterLast() {
+      const key = this._config?.prefix || 'grid_monitor';
+      if (!METER_LAST.has(key)) METER_LAST.set(key, {});
+      return METER_LAST.get(key);
+    }
+
+    _meterRemember(values) {
+      const last = this._meterLast();
+      let changed = false;
+      Object.entries(values).forEach(([key, value]) => {
+        if (last[key] !== value) { last[key] = value; changed = true; }
+      });
+      if (changed) last.at = Date.now();
+    }
+
+    // After a page reload during an outage nothing is in memory yet: take the last valid values from Home Assistant,
+    // first from the raw history of the last two hours, then from the hourly long-term statistics of the last 30 days.
+    async _loadMeterLastFromHistory() {
+      const hass = this._hass;
+      if (this._meterHistoryRequested || !hass) return;
+      const wanted = ['voltage', 'current', 'power', 'meter_reading', 'energy_total'].map((key) => [key, this._entity(key)]).filter(([, id]) => id);
+      if (!wanted.length) return;
+      this._meterHistoryRequested = true;
+      const found = {};
+      const take = (key, value, at) => {
+        if (value === null || value === undefined || value === '') return;
+        const number = Number(value);
+        if (!Number.isFinite(number) || !Number.isFinite(at)) return;
+        if (!found[key] || at > found[key].at) found[key] = { value: number, at };
+      };
+      const end = new Date();
+      if (typeof hass.callApi === 'function') {
+        try {
+          const start = new Date(end.getTime() - 2 * 3600e3);
+          const ids = wanted.map(([, id]) => id).join(',');
+          const result = await hass.callApi('GET', `history/period/${encodeURIComponent(start.toISOString())}?filter_entity_id=${encodeURIComponent(ids)}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response`);
+          (Array.isArray(result) ? result : []).forEach((series) => {
+            if (!Array.isArray(series) || !series.length) return;
+            const key = wanted.find(([, id]) => id === series[0]?.entity_id)?.[0];
+            if (key) series.forEach((item) => take(key, item.state, Date.parse(item.last_changed || item.last_updated)));
+          });
+        } catch (_error) { /* fall back to the statistics below */ }
+      }
+      const missing = wanted.filter(([key]) => !found[key]);
+      if (missing.length && typeof hass.callWS === 'function') {
+        try {
+          const result = await hass.callWS({
+            type: 'recorder/statistics_during_period',
+            start_time: new Date(end.getTime() - 30 * 24 * 3600e3).toISOString(),
+            end_time: end.toISOString(),
+            statistic_ids: missing.map(([, id]) => id),
+            period: 'hour',
+            types: ['mean', 'state'],
+          });
+          missing.forEach(([key, id]) => (Array.isArray(result?.[id]) ? result[id] : []).forEach((row) => {
+            const at = typeof row.end === 'number' ? row.end : Date.parse(row.end);
+            take(key, row.mean ?? row.state, at);
+          }));
+        } catch (_error) { /* no history: the meter keeps its placeholders */ }
+      }
+      const last = this._meterLast();
+      const apply = {};
+      ['voltage', 'current', 'power'].forEach((key) => { if (found[key] && typeof last[key] !== 'number') apply[key] = found[key].value; });
+      if (typeof last.drum !== 'number') {
+        const reading = found.meter_reading && found.meter_reading.value > 0 ? found.meter_reading : null;
+        const pick = reading || found.energy_total;
+        if (pick) { apply.drum = pick.value; apply.drum_verified = Boolean(reading); }
+      }
+      if (!Object.keys(apply).length) return;
+      Object.assign(last, apply);
+      if (!Number.isFinite(last.at)) last.at = Math.max(...Object.values(found).map((item) => item.at));
+      this._updateMeter(false);
+    }
+
+    // Fresh PZEM data needs both the ESP online and the PZEM answering it.
+    _meterPzemLive() {
+      if (this._effectiveEspStatus() === 'off') return false;
+      const mains = this._raw('mains');
+      return mains !== 'off' && mains !== 'unavailable';
+    }
+
+    // Voltage, current and power under the meter: live while PZEM answers, otherwise the last values it sent.
+    _meterReading(key) {
+      const live = this._meterPzemLive() ? this._num(key) : null;
+      if (live !== null) {
+        const unit = this._unit(key);
+        this._meterRemember(unit ? { [key]: live, [`${key}_unit`]: unit } : { [key]: live });
+        return { value: live, stale: false };
+      }
+      const last = this._meterLast()[key];
+      return { value: typeof last === 'number' && Number.isFinite(last) ? last : null, stale: true };
+    }
+
+    _meterTileText(key, digits) {
+      const { value } = this._meterReading(key);
+      if (value === null) return '—';
+      const fallback = { voltage: 'V', current: 'A', power: 'W' }[key];
+      const unit = this._unit(key) || this._meterLast()[`${key}_unit`] || (this._lang() === 'uk' ? ({ V: 'В', A: 'А', W: 'Вт' })[fallback] : fallback);
+      return `${value.toLocaleString(this._locale(), { maximumFractionDigits: digits })} ${unit}`;
+    }
+
+    _meterStale() {
+      return this._meterValue().stale || ['voltage', 'current', 'power'].some((key) => this._meterReading(key).stale);
+    }
+
+    _meterStaleTime() {
+      const at = Number(this._meterLast().at);
+      if (!Number.isFinite(at) || at <= 0) return '';
+      const date = new Date(at);
+      const sameDay = date.toDateString() === new Date().toDateString();
+      return date.toLocaleString(this._locale(), sameDay ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     }
 
     // Position of every drum in digits (0..10). The red tenths drum rolls continuously; each higher drum only moves
@@ -5905,6 +6036,7 @@
 
     _meterDrumsSvg(positions) {
       const windowY = METER_DRUM_Y;
+      const cellH = METER_DRUM_CELL;
       const drums = [];
       for (let slot = 0; slot <= METER_INTEGER_DRUMS; slot += 1) {
         const index = slot < METER_INTEGER_DRUMS ? METER_INTEGER_DRUMS - slot : 0;
@@ -5912,12 +6044,19 @@
         const x = red ? METER_RED_X : METER_DRUM_X0 + slot * METER_DRUM_STEP;
         const width = red ? METER_RED_WIDTH : METER_DRUM_WIDTH;
         const position = positions[index];
-        const cells = Array.from({ length: 20 }, (_, cell) => `<text x="${x + width / 2}" y="${windowY + cell * METER_DRUM_CELL + 40}" text-anchor="middle">${cell % 10}</text>`).join('');
-        drums.push(`<clipPath id="mtDrumClip${index}"><rect x="${x}" y="${windowY}" width="${width}" height="${METER_DRUM_CELL}" rx="3"/></clipPath>
-          <g clip-path="url(#mtDrumClip${index})"><rect x="${x}" y="${windowY}" width="${width}" height="${METER_DRUM_CELL}" fill="${red ? 'url(#mtRed)' : 'url(#mtDrum)'}"/>
-            ${red ? `<g stroke="#ffb3b3" stroke-opacity=".55" stroke-width="1.4">${Array.from({ length: 5 }, (_, i) => `<line x1="${x + width - 9}" x2="${x + width - 3}" y1="${windowY + 8 + i * 9}" y2="${windowY + 8 + i * 9}"/>`).join('')}</g>` : ''}
-            <g class="drum-strip" data-drum="${index}" data-pos="${position}" style="transform:translateY(${-position * METER_DRUM_CELL}px)">${cells}</g>
-            <rect x="${x}" y="${windowY}" width="${width}" height="${METER_DRUM_CELL}" fill="url(#mtCylinder)"/></g>`);
+        const digitX = red ? x + width / 2 - 8 : x + width / 2;
+        const cells = Array.from({ length: 20 }, (_, cell) => {
+          const top = windowY + cell * cellH;
+          // The red tenths drum carries a printed scale on its right edge, like the real register.
+          const ticks = red ? Array.from({ length: 10 }, (_, tick) => `<line x1="${x + width - (tick === 5 ? 22 : 14)}" x2="${x + width - 4}" y1="${top + 5 + tick * 10}" y2="${top + 5 + tick * 10}"/>`).join('') : '';
+          return `<text x="${digitX}" y="${top + 78}" text-anchor="middle">${cell % 10}</text>${ticks ? `<g class="drum-ticks">${ticks}</g>` : ''}`;
+        }).join('');
+        const ridges = (edge) => Array.from({ length: 13 }, (_, i) => `<line x1="${edge}" x2="${edge + 5}" y1="${windowY + 2 + i * 8}" y2="${windowY + 2 + i * 8}"/>`).join('');
+        drums.push(`<clipPath id="mtDrumClip${index}"><rect x="${x}" y="${windowY}" width="${width}" height="${cellH}" rx="4"/></clipPath>
+          <g clip-path="url(#mtDrumClip${index})"><rect x="${x}" y="${windowY}" width="${width}" height="${cellH}" fill="${red ? 'url(#mtRed)' : 'url(#mtDrum)'}"/>
+            <g class="drum-strip" data-drum="${index}" data-pos="${position}" style="transform:translateY(${-position * cellH}px)">${cells}</g>
+            <g stroke="#000" stroke-opacity=".55" stroke-width="2">${ridges(x)}${ridges(x + width - 5)}</g>
+            <rect x="${x}" y="${windowY}" width="${width}" height="${cellH}" fill="url(#mtCylinder)"/></g>`);
       }
       return drums.join('');
     }
@@ -5927,12 +6066,12 @@
       let seed = 7;
       const next = (max) => { seed = (seed * 48271) % 2147483647; return 1 + (seed % max); };
       const bars = [];
-      let x = 128;
-      while (x < 380) {
-        const bar = next(3) + 0.6;
-        if (x + bar > 380) break;
-        bars.push(`<rect x="${x.toFixed(1)}" y="280" width="${bar.toFixed(1)}" height="46"/>`);
-        x += bar + next(3) + 0.4;
+      let x = 652;
+      while (x < 1190) {
+        const bar = next(3) * 2.4 + 1.2;
+        if (x + bar > 1190) break;
+        bars.push(`<rect x="${x.toFixed(1)}" y="764" width="${bar.toFixed(1)}" height="84"/>`);
+        x += bar + next(3) * 2.4 + 1;
       }
       return bars.join('');
     }
@@ -5946,77 +6085,109 @@
       return { brand: value('brand'), model: value('model'), serial: value('serial'), year: value('year'), ownerLines };
     }
 
+    // Fits a faceplate label into a width: long custom names are squeezed instead of running over the next label.
+    _meterFitText(text, size, maxWidth, ratio = 0.56) {
+      const estimate = String(text).length * size * ratio;
+      return estimate > maxWidth ? ` textLength="${maxWidth}" lengthAdjust="spacingAndGlyphs"` : '';
+    }
+
     _meterSvg(positions) {
       const labels = this._meterLabels();
       const e = (text) => this._escape(text);
-      const ribs = (x, w) => Array.from({ length: 64 }, (_, i) => `<line x1="${x}" x2="${x + w}" y1="${38 + i * 6}" y2="${38 + i * 6}"/>`).join('');
+      const ribs = (x1, x2, y1, y2, step) => Array.from({ length: Math.floor((y2 - y1) / step) + 1 }, (_, i) => `<line x1="${x1}" x2="${x2}" y1="${y1 + i * step}" y2="${y1 + i * step}"/>`).join('');
       const year = labels.year ? `${e(labels.year)} р.` : '';
-      return `<svg class="meter-svg" viewBox="0 0 680 460" role="img" aria-label="${e(`${this._t('meter_heading')} ${labels.model}`)}" xmlns="http://www.w3.org/2000/svg">
+      const ownerSize = (line) => Math.min(36, Math.max(22, 372 / Math.max(1, String(line).length * 0.52)));
+      const [owner1, owner2] = labels.ownerLines;
+      // Twisted sealing wire: a copper strand with a white strand wound around it.
+      const wire = (d) => `<path d="${d}" stroke="#8c3b17" stroke-width="7"/><path d="${d}" stroke="#d56a33" stroke-width="4.5"/><path d="${d}" stroke="#f1e6da" stroke-width="3.4" stroke-dasharray="6 7"/>`;
+      const screw = (cx, cy, r) => `<circle cx="${cx}" cy="${cy}" r="${r + 9}" fill="url(#mtBrassRing)" stroke="#5a420f" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#mtBrass)" stroke="#4b360a" stroke-width="2"/>
+          <path d="M${cx - r + 6} ${cy}h${2 * r - 12}M${cx} ${cy - r + 6}v${2 * r - 12}" stroke="#3d2a07" stroke-width="5" stroke-linecap="round"/><circle cx="${cx - r * 0.35}" cy="${cy - r * 0.4}" r="${r * 0.22}" fill="#fff6d2" opacity=".55"/>`;
+      const lamp = (cx, red) => `<circle cx="${cx}" cy="690" r="30" fill="url(#mtLedRing)" stroke="#6f767d" stroke-width="2"/>
+          <ellipse cx="${cx}" cy="690" rx="24" ry="21" fill="${red ? 'url(#mtLedLens)' : 'url(#mtLamp)'}" stroke="${red ? '#5a1416' : '#8b9096'}" stroke-width="1.6"/>
+          ${red ? '' : `<ellipse cx="${cx}" cy="690" rx="24" ry="21" fill="url(#mtMesh)"/>`}`;
+      return `<svg class="meter-svg" viewBox="${METER_VIEWBOX}" role="img" aria-label="${e(`${this._t('meter_heading')} ${labels.model}`)}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="mtGlass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c4f8c" stop-opacity=".62"/><stop offset=".45" stop-color="#0c2a52" stop-opacity=".5"/><stop offset="1" stop-color="#1a4a86" stop-opacity=".6"/></linearGradient>
-          <linearGradient id="mtGlassEdge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfe3ff"/><stop offset=".5" stop-color="#3d8fe6"/><stop offset="1" stop-color="#9fd2ff"/></linearGradient>
-          <linearGradient id="mtGrille" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7f8a96"/><stop offset=".35" stop-color="#d8dee5"/><stop offset=".7" stop-color="#b9c2cb"/><stop offset="1" stop-color="#6d7783"/></linearGradient>
-          <linearGradient id="mtBezel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9edf1"/><stop offset=".5" stop-color="#9aa4ae"/><stop offset="1" stop-color="#cfd6dd"/></linearGradient>
-          <linearGradient id="mtSteel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eef1f4"/><stop offset=".3" stop-color="#d3d9df"/><stop offset=".55" stop-color="#e6eaee"/><stop offset=".8" stop-color="#c3cad1"/><stop offset="1" stop-color="#aeb7c0"/></linearGradient>
-          <linearGradient id="mtSheen" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".42" stop-color="#fff" stop-opacity=".42"/><stop offset=".58" stop-color="#fff" stop-opacity="0"/></linearGradient>
-          <linearGradient id="mtDrum" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#050506"/><stop offset=".5" stop-color="#1b1d21"/><stop offset="1" stop-color="#050506"/></linearGradient>
-          <linearGradient id="mtCylinder" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".85"/><stop offset=".26" stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".06"/><stop offset=".74" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></linearGradient>
-          <linearGradient id="mtRed" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8f0c12"/><stop offset=".45" stop-color="#e3242c"/><stop offset="1" stop-color="#8f0c12"/></linearGradient>
-          <linearGradient id="mtGlare" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".45" stop-color="#fff" stop-opacity=".03"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-          <radialGradient id="mtBrass" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff3c4"/><stop offset=".45" stop-color="#d0a23a"/><stop offset="1" stop-color="#6b4a0b"/></radialGradient>
-          <radialGradient id="mtLead" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#eef1f3"/><stop offset=".55" stop-color="#9aa3ab"/><stop offset="1" stop-color="#4b535b"/></radialGradient>
-          <radialGradient id="mtLamp" cx=".38" cy=".32" r=".8"><stop offset="0" stop-color="#d9dde1"/><stop offset=".5" stop-color="#6d757d"/><stop offset="1" stop-color="#2b3036"/></radialGradient>
-          <radialGradient id="mtLedLens" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#7a2a2e"/><stop offset="1" stop-color="#2a0b0d"/></radialGradient>
-          <radialGradient id="mtLedLight" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#ffe1da"/><stop offset=".35" stop-color="#ff3b30"/><stop offset="1" stop-color="#b80f0f"/></radialGradient>
-          <radialGradient id="mtLedHalo"><stop offset="0" stop-color="#ff3b30" stop-opacity=".8"/><stop offset="1" stop-color="#ff3b30" stop-opacity="0"/></radialGradient>
-          <pattern id="mtBrushed" width="5" height="3" patternUnits="userSpaceOnUse"><line x1="0" x2="5" y1="1" y2="1" stroke="#fff" stroke-opacity=".18"/><line x1="0" x2="5" y1="2.5" y2="2.5" stroke="#000" stroke-opacity=".04"/></pattern>
+          <linearGradient id="mtHousing" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9ea4aa"/><stop offset=".08" stop-color="#d4d8dc"/><stop offset=".5" stop-color="#c3c8cd"/><stop offset=".92" stop-color="#d6dadd"/><stop offset="1" stop-color="#8f969d"/></linearGradient>
+          <linearGradient id="mtSteel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9dcdf"/><stop offset=".35" stop-color="#c9cdd1"/><stop offset=".6" stop-color="#d6d9dc"/><stop offset="1" stop-color="#b9bec3"/></linearGradient>
+          <linearGradient id="mtSheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".38" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+          <linearGradient id="mtCover" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f2ee"/><stop offset=".5" stop-color="#e4e3de"/><stop offset="1" stop-color="#c9c8c2"/></linearGradient>
+          <linearGradient id="mtDrum" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#050506"/><stop offset=".5" stop-color="#1d1f23"/><stop offset="1" stop-color="#050506"/></linearGradient>
+          <linearGradient id="mtCylinder" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".9"/><stop offset=".24" stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".07"/><stop offset=".76" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".9"/></linearGradient>
+          <linearGradient id="mtRed" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#5e0c10"/><stop offset=".45" stop-color="#9d1b22"/><stop offset="1" stop-color="#5e0c10"/></linearGradient>
+          <linearGradient id="mtGlare" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".3" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+          <radialGradient id="mtBrass" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff1bf"/><stop offset=".45" stop-color="#cfa03d"/><stop offset="1" stop-color="#6b4a0b"/></radialGradient>
+          <radialGradient id="mtBrassRing" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#efe2b8"/><stop offset=".6" stop-color="#a98a46"/><stop offset="1" stop-color="#5a4313"/></radialGradient>
+          <radialGradient id="mtLead" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#cfd3d8"/><stop offset=".55" stop-color="#7d858e"/><stop offset="1" stop-color="#3b4249"/></radialGradient>
+          <radialGradient id="mtLamp" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#fbf8f1"/><stop offset=".6" stop-color="#ddd6c8"/><stop offset="1" stop-color="#a9a294"/></radialGradient>
+          <radialGradient id="mtLedRing" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#e7eaed"/><stop offset="1" stop-color="#8d949b"/></radialGradient>
+          <radialGradient id="mtLedLens" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#8a3236"/><stop offset="1" stop-color="#3a0d10"/></radialGradient>
+          <radialGradient id="mtLedLight" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#fff1ea"/><stop offset=".3" stop-color="#ff5a4a"/><stop offset="1" stop-color="#d0151a"/></radialGradient>
+          <radialGradient id="mtLedHalo"><stop offset="0" stop-color="#ff3b30" stop-opacity=".75"/><stop offset="1" stop-color="#ff3b30" stop-opacity="0"/></radialGradient>
+          <pattern id="mtBrushed" width="8" height="5" patternUnits="userSpaceOnUse"><line x1="0" x2="8" y1="1.5" y2="1.5" stroke="#fff" stroke-opacity=".16"/><line x1="0" x2="8" y1="4" y2="4" stroke="#000" stroke-opacity=".035"/></pattern>
+          <pattern id="mtMesh" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 3h6M3 0v6" stroke="#9a9284" stroke-opacity=".45" stroke-width="1"/></pattern>
         </defs>
-        <rect x="30" y="20" width="620" height="420" rx="42" fill="none" stroke="#3aa0ff" stroke-opacity=".22" stroke-width="14"/>
-        <rect x="30" y="20" width="620" height="420" rx="42" fill="url(#mtGlass)" stroke="url(#mtGlassEdge)" stroke-width="3"/>
-        <rect x="40" y="30" width="600" height="400" rx="34" fill="none" stroke="#e8f5ff" stroke-opacity=".22" stroke-width="1.5"/>
-        <g><rect x="46" y="34" width="38" height="392" rx="10" fill="url(#mtGrille)"/><g stroke="#56606b" stroke-opacity=".55" stroke-width="1.6">${ribs(48, 34)}</g>
-          <rect x="596" y="34" width="38" height="392" rx="10" fill="url(#mtGrille)"/><g stroke="#56606b" stroke-opacity=".55" stroke-width="1.6">${ribs(598, 34)}</g></g>
-        <rect x="76" y="28" width="528" height="404" rx="28" fill="url(#mtBezel)" stroke="#5f6974" stroke-width="1.5"/>
-        <rect x="86" y="36" width="508" height="388" rx="22" fill="url(#mtSteel)" stroke="#808a94" stroke-width="1.5"/>
-        <rect x="86" y="36" width="508" height="388" rx="22" fill="url(#mtBrushed)"/>
-        <rect x="86" y="36" width="508" height="388" rx="22" fill="url(#mtSheen)" opacity=".5"/>
-        <rect x="92" y="42" width="496" height="376" rx="17" fill="none" stroke="#fff" stroke-opacity=".55"/>
-        <g class="meter-seal" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M27 214c6-26 22-34 34-24s8 22 10 30" stroke="#c76a2c"/><path d="M29 222c10-18 24-20 32-12s6 18 10 24" stroke="#e7d3c2" stroke-dasharray="3 3"/>
-          <path d="M653 214c-6-26-22-34-34-24s-8 22-10 30" stroke="#c76a2c"/><path d="M651 222c-10-18-24-20-32-12s-6 18-10 24" stroke="#e7d3c2" stroke-dasharray="3 3"/></g>
-        <g><circle cx="27" cy="226" r="20" fill="url(#mtLead)" stroke="#3a4249" stroke-width="1.6"/><circle cx="27" cy="226" r="12" fill="none" stroke="#3a4249" stroke-opacity=".45"/><path d="M19 226h16" stroke="#3a4249" stroke-opacity=".4"/>
-          <circle cx="653" cy="226" r="20" fill="url(#mtLead)" stroke="#3a4249" stroke-width="1.6"/><circle cx="653" cy="226" r="12" fill="none" stroke="#3a4249" stroke-opacity=".45"/><path d="M645 226h16" stroke="#3a4249" stroke-opacity=".4"/></g>
-        <g stroke="#3d2a07" stroke-width="2.2" stroke-linecap="round"><circle cx="72" cy="228" r="15" fill="url(#mtBrass)"/><path d="M63 228h18M72 219v18"/><circle cx="608" cy="228" r="15" fill="url(#mtBrass)"/><path d="M599 228h18M608 219v18"/></g>
-        <g class="meter-text" fill="#1a2028">
-          <text x="112" y="86" font-size="36" font-weight="900" letter-spacing="-1">${e(labels.brand)}<tspan font-size="11" font-weight="700" dy="-2">®</tspan></text>
-          <text x="223" y="86" font-size="28" font-weight="800">${e(labels.model)}</text>
-          <text x="572" y="66" font-size="14.5" font-weight="600" text-anchor="end">${e(labels.ownerLines[0])}</text>
-          <text x="572" y="86" font-size="14.5" font-weight="600" text-anchor="end">${e(labels.ownerLines[1])}</text>
+        <g class="meter-housing">
+          <rect x="440" y="1236" width="1290" height="40" fill="#3a3a36"/>
+          <rect x="440" y="1262" width="1282" height="234" rx="14" fill="url(#mtCover)" stroke="#a9a8a2" stroke-width="2"/>
+          <g stroke="#9f9e97" stroke-width="3" stroke-opacity=".7">${ribs(448, 1714, 1290, 1488, 22)}</g>
+          <g stroke="#fff" stroke-width="2" stroke-opacity=".6">${ribs(448, 1714, 1293, 1488, 22)}</g>
+          <path d="M440 1262c120-14 260 8 420-6s300 10 480-4 260 6 382 2" fill="none" stroke="#bdb6a8" stroke-width="5" stroke-opacity=".7"/>
+          <rect x="440" y="40" width="1330" height="1206" rx="36" fill="url(#mtHousing)" stroke="#7f868d" stroke-width="3"/>
+          <g stroke="#5f666e" stroke-width="2.6" stroke-opacity=".75">${ribs(448, 1762, 50, 1238, 10)}</g>
+          <g stroke="#fff" stroke-width="1.6" stroke-opacity=".45">${ribs(448, 1762, 53, 1238, 10)}</g>
+          <rect x="560" y="88" width="1092" height="1062" rx="92" fill="#e3e6e9" fill-opacity=".22" stroke="#f6f8fa" stroke-opacity=".75" stroke-width="7"/>
+          <rect x="578" y="106" width="1056" height="1026" rx="80" fill="none" stroke="#7d858d" stroke-opacity=".5" stroke-width="3"/>
+          <g fill="#eef1f4" fill-opacity=".75" stroke="#8d949b" stroke-width="2"><rect x="690" y="80" width="40" height="22" rx="6"/><rect x="1500" y="118" width="40" height="22" rx="6"/><rect x="690" y="1136" width="40" height="22" rx="6"/><rect x="1430" y="1100" width="40" height="22" rx="6"/></g>
+          <rect x="598" y="148" width="1024" height="958" rx="70" fill="url(#mtSteel)" stroke="#8b9299" stroke-width="2.5"/>
+          <rect x="598" y="148" width="1024" height="958" rx="70" fill="url(#mtBrushed)"/>
+          <rect x="598" y="148" width="1024" height="958" rx="70" fill="url(#mtSheen)" opacity=".7"/>
         </g>
-        <rect x="114" y="99" width="264" height="70" rx="3" fill="#0a0b0d" stroke="#30343a" stroke-width="2"/>
-        <rect x="380" y="99" width="62" height="70" rx="3" fill="#0a0b0d" stroke="#30343a" stroke-width="2"/>
-        <rect x="442" y="128" width="8" height="12" fill="#8a929a"/>
+        <rect x="1205" y="165" width="398" height="165" rx="14" fill="#e4e6e8" stroke="#c3c7cb" stroke-width="1.5"/>
+        <g class="meter-text" fill="#1b1f24">
+          <text x="666" y="248" font-size="64" font-weight="900" letter-spacing="-3"${this._meterFitText(labels.brand, 64, 112, 0.62)}>${e(labels.brand)}</text><text x="786" y="248" font-size="16" font-weight="700">®</text>
+          <text x="834" y="262" font-size="56" font-weight="800"${this._meterFitText(labels.model, 56, 360, 0.6)}>${e(labels.model)}</text>
+          <text x="1404" y="236" font-size="${ownerSize(owner1).toFixed(1)}" font-weight="600" text-anchor="middle"${this._meterFitText(owner1, ownerSize(owner1), 372, 0.52)}>${e(owner1)}</text>
+          <text x="1404" y="290" font-size="${ownerSize(owner2).toFixed(1)}" font-weight="600" text-anchor="middle"${this._meterFitText(owner2, ownerSize(owner2), 372, 0.52)}>${e(owner2)}</text>
+        </g>
+        <rect x="658" y="318" width="490" height="144" rx="4" fill="#0d0e10" stroke="#2a2d31" stroke-width="3"/>
+        <path d="M1148 330h128v128h-128z" fill="#0d0e10" stroke="#2a2d31" stroke-width="3"/>
         <g class="meter-drums">${this._meterDrumsSvg(positions)}</g>
-        <line x1="379" x2="379" y1="96" y2="174" stroke="#fff" stroke-opacity=".9" stroke-width="2"/>
-        <rect x="114" y="99" width="328" height="70" rx="3" fill="url(#mtGlare)"/>
-        <text class="meter-text" x="470" y="149" font-size="34" font-weight="800" fill="#1a2028">kW·h</text>
-        <g class="meter-text" fill="#1a2028" font-weight="600"><text x="122" y="210" font-size="23">220 V</text><text x="206" y="210" font-size="23">5(60) A</text><text x="314" y="210" font-size="23">50 Hz</text><text x="122" y="254" font-size="22">ГОСТ 30207</text></g>
-        <g fill="none" stroke="#1a2028" stroke-width="2.2" stroke-linejoin="round">
-          <circle cx="302" cy="246" r="13"/><path d="M304 237l2.3 6.3 6.6.3-5.2 4.1 1.8 6.4-5.5-3.7-5.5 3.7 1.8-6.4-5.2-4.1 6.6-.3z" stroke-width="1.3" fill="#1a2028"/>
-          <rect x="338" y="233" width="26" height="26"/><rect x="343" y="238" width="16" height="16"/>
-          <path d="M392 232l4 9 9.8 1-7.4 6.6 2.2 9.6-8.6-5-8.6 5 2.2-9.6-7.4-6.6 9.8-1z"/><text x="392" y="252" font-size="11" font-weight="800" text-anchor="middle" fill="#1a2028" stroke="none">1</text>
-          <circle cx="436" cy="246" r="13"/><path d="M430 246a6 6 0 1 0 12 0a6 6 0 1 0-12 0z" fill="#1a2028"/><circle cx="438" cy="244" r="2" fill="#e6eaee" stroke="none"/>
-          <path d="M470 252c-4-10 4-19 13-16 6 2 8 9 3 12-4 3-8 0-7-4M486 236c5-3 12-2 15 4"/>
+        <rect x="658" y="318" width="618" height="144" rx="4" fill="url(#mtGlare)"/>
+        <text class="meter-text" x="1138" y="486" font-size="44" font-weight="800" fill="#16191d">,</text>
+        <text class="meter-text" x="1310" y="426" font-size="66" font-weight="500" fill="#1b1f24">kW·h</text>
+        <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="672" y="536" font-size="42">220 V</text><text x="845" y="540" font-size="42">5(60) A</text><text x="1048" y="544" font-size="42">50 Hz</text><text x="678" y="634" font-size="42">ГОСТ 30207</text></g>
+        <g fill="none" stroke="#1b1f24" stroke-width="3.2" stroke-linejoin="round">
+          <path d="M962 614a26 26 0 0 1 48-10" stroke-opacity=".35"/><circle cx="1046" cy="600" r="8" stroke-opacity=".35"/>
+          <rect x="1080" y="592" width="54" height="58"/><rect x="1090" y="602" width="34" height="38"/>
+          <path d="M1184 594l9 19 21 2-16 14 5 21-19-11-19 11 5-21-16-14 21-2z"/><text x="1184" y="638" font-size="20" font-weight="700" text-anchor="middle" fill="#1b1f24" stroke="none">4</text>
+          <circle cx="1268" cy="626" r="28"/><path d="M1250 628c6-12 30-12 36 0c-6 10-30 10-36 0z" fill="#1b1f24"/><circle cx="1262" cy="624" r="4" fill="#e6e8ea" stroke="none"/>
+          <path d="M1334 640c-8-20 6-38 24-32 12 4 15 18 6 24-8 5-16 0-14-8M1366 610c10-6 24-4 30 8M1384 616c6 2 12 10 8 18"/>
         </g>
-        <circle cx="562" cy="262" r="20" fill="url(#mtLedHalo)" class="meter-led-light" data-role="meter-led-halo"/>
-        <circle cx="562" cy="262" r="8.5" fill="url(#mtLedLens)" stroke="#4a1114" stroke-width="1.4"/>
-        <circle cx="562" cy="262" r="7.2" fill="url(#mtLedLight)" class="meter-led-light" data-role="meter-led"/>
+        <g stroke="#b9bec3" stroke-width="2" stroke-opacity=".8"><line x1="1450" x2="1452" y1="598" y2="664"/><line x1="1520" x2="1522" y1="592" y2="664"/></g>
+        ${lamp(1378, false)}${lamp(1448, false)}${lamp(1518, true)}
+        <circle cx="1518" cy="690" r="58" fill="url(#mtLedHalo)" class="meter-led-light" data-role="meter-led-halo"/>
+        <ellipse cx="1518" cy="690" rx="21" ry="18" fill="url(#mtLedLight)" class="meter-led-light" data-role="meter-led"/>
+        <g class="meter-text" fill="#1b1f24" font-weight="500"><text x="1228" y="742" font-size="36">Земля</text><text x="1225" y="808" font-size="36">Реверс</text><text x="1222" y="878" font-size="35">6400 imp/kW·h</text></g>
+        <g fill="none" stroke="#1b1f24" stroke-width="3"><path d="M1225 752H1352V716"/><path d="M1225 822H1420V716"/><path d="M1222 892H1488V716"/></g>
         <g fill="#14181d">${this._meterBarcode()}</g>
-        <text class="meter-text" x="174" y="346" font-size="15" font-weight="500" fill="#1a2028">№ ${e(labels.serial)}</text>
-        <text class="meter-text" x="272" y="346" font-size="16" font-weight="700" fill="#1a2028">${year}</text>
-        <g class="meter-text" fill="#1a2028" font-weight="700"><text x="422" y="282" font-size="17">Земля</text><text x="422" y="316" font-size="17">Реверс</text><text x="422" y="350" font-size="16">6400 imp/kW·h</text></g>
-        <g fill="url(#mtLamp)" stroke="#2b3036" stroke-width="1.4"><circle cx="520" cy="276" r="8.5"/><circle cx="520" cy="310" r="8.5"/></g>
-        <g stroke="#1a2028" stroke-width="1.4"><line x1="418" x2="500" y1="290" y2="290"/><line x1="418" x2="540" y1="324" y2="324"/><line x1="418" x2="556" y1="360" y2="360"/></g>
-        <g class="meter-text" fill="#1a2028" font-weight="600" font-size="15"><text x="134" y="398">Вироблено в Україні</text><text x="556" y="398" text-anchor="end">Изготовлено в Украине</text></g>
+        <rect x="645" y="850" width="555" height="50" fill="#cfd2d5"/><rect x="938" y="852" width="160" height="46" fill="#eef0f1"/>
+        <text class="meter-text" x="735" y="887" font-size="30" font-weight="500" fill="#1b1f24">№ ${e(labels.serial)}</text>
+        <text class="meter-text" x="960" y="888" font-size="35" font-weight="600" fill="#1b1f24">${year}</text>
+        <g class="meter-text" fill="#1b1f24" font-weight="600" font-size="35"><text x="680" y="1016">Вироблено в Україні</text><text x="1516" y="1012" text-anchor="end">Изготовлено в Украине</text></g>
+        <path d="M600 260c160-120 420-150 640-112" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="40"/>
+        <g class="meter-seal" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="466" y="430" width="56" height="82" rx="14" fill="#f2f4f6" fill-opacity=".35" stroke="#e6eaee" stroke-width="3"/>
+          <rect x="1688" y="456" width="56" height="78" rx="14" fill="#f2f4f6" fill-opacity=".35" stroke="#e6eaee" stroke-width="3"/>
+          ${wire('M292 458c22 40 36 70 60 92M352 520c36-26 80-52 120-46s70 50 80 98c6 38-26 62-56 52M300 524c30 30 70 50 110 56s76 8 92 20')}
+          ${wire('M1840 438c-22 50-50 86-80 104s-46 44-30 72M1770 548c-30-28-64-30-80 0s-6 62 22 72c20 6 40-2 52-14')}
+          <circle cx="356" cy="560" r="62" fill="url(#mtLead)" stroke="#3b4249" stroke-width="3"/>
+          <circle cx="356" cy="560" r="44" stroke="#3b4249" stroke-opacity=".35" stroke-width="2"/>
+          <path d="M318 548l70 18M326 584l58-10" stroke="#e6eaee" stroke-opacity=".45" stroke-width="3"/>
+          ${screw(500, 598, 30)}
+          <path d="M1770 556l44-22 26 26-6 54-36 28-30-14z" fill="url(#mtLead)" stroke="#3b4249" stroke-width="3"/>
+          <path d="M1782 572l38 6M1786 604l30-8" stroke="#e6eaee" stroke-opacity=".4" stroke-width="3"/>
+          ${screw(1702, 612, 28)}
+        </g>
       </svg>`;
     }
 
@@ -6032,8 +6203,8 @@
     _energyMeterViewHtml() {
       const { value } = this._meterValue();
       const positions = this._meterDrumTargets(value);
-      const tile = (icon, tone, key, digits, label, hint = '') => `<div class="meter-tile ${tone}"${hint ? ` title="${this._escape(this._t(hint))}"` : ''}><span class="meter-tile-icon">${this._svg(icon)}</span><b data-value-key="${key}" data-value-digits="${digits}">${this._escape(this._formatted(key, digits))}</b><span>${this._escape(this._t(label))}</span></div>`;
-      return `<div class="energy-meter-view" data-energy-meter-view>
+      const tile = (icon, tone, key, digits, label) => `<div class="meter-tile ${tone}"><span class="meter-tile-icon">${this._svg(icon)}</span><b data-meter-tile="${key}" data-meter-digits="${digits}">${this._escape(this._meterTileText(key, digits))}</b><span>${this._escape(this._t(label))}</span></div>`;
+      return `<div class="energy-meter-view${this._meterStale() ? ' meter-stale' : ''}" data-energy-meter-view>
         ${this._meterHeaderHtml()}
         <div class="meter-case">${this._meterSvg(positions)}<button type="button" class="meter-gear" data-meter-gear aria-label="${this._escape(this._t('meter_gear'))}" title="${this._escape(this._t('meter_gear'))}">${this._svg('gear')}</button></div>
         <div class="meter-tiles">${tile('bolt', 'tone-blue', 'voltage', 0, 'meter_tile_voltage')}${tile('current', 'tone-cyan', 'current', 1, 'meter_tile_current')}${tile('plug', 'tone-violet', 'power', 0, 'meter_tile_power')}</div>
@@ -6116,6 +6287,10 @@
     }
 
     _meterNoteText() {
+      if (this._meterStale()) {
+        const time = this._meterStaleTime();
+        if (time) return this._t('meter_note_stale').replace('{time}', time);
+      }
       const status = this._raw('meter_status');
       if (status === 'unavailable') return this._t('meter_note_waiting');
       if (!this._meterPackageReady()) return this._t('meter_note_package');
@@ -6139,6 +6314,12 @@
       const { value } = this._meterValue();
       this._setMeterDrums(this._meterDrumTargets(value), animate);
       root.classList.toggle('meter-no-value', !Number.isFinite(value));
+      const stale = this._meterStale();
+      root.classList.toggle('meter-stale', stale);
+      if (stale) this._loadMeterLastFromHistory();
+      root.querySelectorAll('[data-meter-tile]').forEach((element) => {
+        element.textContent = this._meterTileText(element.dataset.meterTile, Number(element.dataset.meterDigits ?? 1));
+      });
       const note = root.querySelector('[data-role="meter-note"]');
       if (note) note.textContent = this._meterNoteText();
       this._updateMeterLed();
@@ -7103,7 +7284,7 @@
       if (changed.has('energy_total') || changed.has('cost_total') || changed.has('energy_today') || changed.has('cost_today')) {
         this._updateValueBindings(new Set(['energy_today', 'cost_today']));
       }
-      const meterKeys = ['power', 'voltage', 'current', 'esp_status', 'esp_connectivity', 'energy_total', 'meter_reading', 'meter_status', 'meter_correction', 'meter_calibrated_at'];
+      const meterKeys = ['power', 'voltage', 'current', 'mains', 'esp_status', 'esp_connectivity', 'energy_total', 'meter_reading', 'meter_status', 'meter_correction', 'meter_calibrated_at'];
       if (meterKeys.some((key) => changed.has(key))) this._updateMeter(true);
       const tileKeys = ['voltage', 'current', 'power'].filter((key) => changed.has(key));
       if (tileKeys.length) this._updateValueBindings(new Set(tileKeys));
@@ -7823,19 +8004,19 @@
         .meter-header-icon{width:56px;height:56px;display:grid;place-items:center;border-radius:16px;background:linear-gradient(145deg,#173a66,#0b1d36);border:1px solid rgba(110,180,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 6px 16px rgba(0,0,0,.35);color:#1e9bff}.meter-header-icon svg{width:30px;height:30px}
         .meter-header-text{min-width:0}.meter-header-text h3{margin:0;font-size:clamp(17px,4.4vw,22px);font-weight:800;line-height:1.2;color:#f3f8ff}.meter-header-text small{display:block;margin-top:3px;color:#8fa6c4;font-size:clamp(13px,3.4vw,16px)}
         .meter-header .connection{display:grid;justify-items:end;gap:2px;text-align:right}.meter-online{display:inline-flex;align-items:center;gap:8px}.meter-header .connection strong{font-size:16px}.meter-header .connection small{margin:0;white-space:pre-line;color:#8fa6c4;font-size:12px;line-height:1.3}.meter-header .dot{margin:0;width:12px;height:12px}
-        .meter-case{position:relative;width:min(100%,600px);margin:0 auto;container-type:inline-size}
-        .meter-case::before{content:"";position:absolute;inset:4% 4.4%;border-radius:9% / 13%;box-shadow:0 16px 34px rgba(0,0,0,.5),0 0 26px rgba(30,140,255,.35);pointer-events:none}
-        .meter-svg{position:relative;display:block;width:100%;height:auto}.meter-svg text{font-family:Inter,Roboto,Arial,Helvetica,sans-serif}.meter-drums text{fill:#f4f4f4;font-size:40px;font-weight:600;font-family:Roboto,Arial,Helvetica,sans-serif}.meter-drums [data-drum="0"] text{fill:#fff}
+        .meter-case{position:relative;width:min(100%,560px);margin:0 auto;container-type:inline-size}
+        .meter-case::before{content:"";position:absolute;inset:1.4% 7.6% .3% 10.2%;border-radius:3%;box-shadow:0 18px 36px rgba(0,0,0,.55),0 0 26px rgba(30,140,255,.25);pointer-events:none}
+        .meter-svg{position:relative;display:block;width:100%;height:auto}.meter-svg text{font-family:Inter,Roboto,Arial,Helvetica,sans-serif}.meter-drums text{fill:#f1f1ee;font-size:76px;font-weight:500;font-family:'Roboto Condensed','Arial Narrow',Roboto,Arial,Helvetica,sans-serif}.meter-drums [data-drum="0"] text{fill:#fff}.drum-ticks{stroke:#f3d6d6;stroke-opacity:.75;stroke-width:2}
         .drum-strip{transition:transform 1.2s cubic-bezier(.3,.1,.2,1)}
         .meter-led-light{opacity:.18}.meter-led-light.blinking{animation:meterBlink var(--meter-led-period,2s) linear infinite}
         @keyframes meterBlink{0%,38%{opacity:1}39%,100%{opacity:.14}}
-        .meter-gear{position:absolute;left:93.4%;top:91.6%;width:8%;aspect-ratio:1;transform:translate(-50%,-50%);display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:rgba(10,24,44,.86);color:#d9ecff;cursor:pointer;box-shadow:0 0 0 2px rgba(150,205,255,.6),0 4px 10px rgba(0,0,0,.45)}
+        .meter-gear{position:absolute;left:88.6%;top:92.4%;width:8%;aspect-ratio:1;transform:translate(-50%,-50%);display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:rgba(10,24,44,.86);color:#d9ecff;cursor:pointer;box-shadow:0 0 0 2px rgba(150,205,255,.6),0 4px 10px rgba(0,0,0,.45)}
         .meter-gear svg{width:60%;height:60%}.meter-gear:hover,.meter-gear:focus-visible{background:var(--blue);color:#fff;outline:none;box-shadow:0 0 0 3px #fff,0 0 16px var(--blue)}
         .meter-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;container-type:inline-size}
         .meter-tile{display:grid;justify-items:center;gap:6px;padding:16px 8px 14px;border-radius:18px;background:linear-gradient(160deg,rgba(26,52,88,.72),rgba(9,22,42,.85));border:1px solid rgba(120,175,240,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);text-align:center}
         .meter-tile-icon{width:30px;height:30px;color:#1e9bff}.meter-tile-icon svg{width:100%;height:100%}.tone-cyan .meter-tile-icon{color:#1fe0ff}.tone-violet .meter-tile-icon{color:#a77bff}
         .meter-tile b{font-size:clamp(16px,6.4cqw,34px);font-weight:800;line-height:1.1;color:#fff;white-space:nowrap}.meter-tile>span:last-child{color:#8fa6c4;font-size:clamp(12px,3.6cqw,16px)}
-        .meter-note{margin:0;text-align:center;color:var(--muted);font-size:14px;line-height:1.45}
+        .meter-note{margin:0;text-align:center;color:var(--muted);font-size:14px;line-height:1.45}.meter-stale .meter-tile b{color:#b7c6d8}.meter-stale .meter-note{color:var(--amber,#ffb020)}
         .meter-mode-choice{display:grid;gap:8px;margin:4px 0 10px;padding:0;border:0;min-width:0}.meter-mode-choice legend{padding:0;margin-bottom:6px;color:var(--muted)}
         .meter-mode-option{display:grid;grid-template-columns:auto minmax(0,1fr);min-width:0;text-align:left;gap:10px;align-items:start;padding:10px 12px;border-radius:12px;border:1px solid rgba(18,170,255,.25);background:rgba(4,12,26,.55);cursor:pointer}
         .meter-mode-option:has(input:checked){border-color:var(--blue);background:rgba(18,120,255,.14)}.meter-mode-option input{margin:3px 0 0;accent-color:var(--blue)}.meter-mode-option b{display:block}.meter-mode-option small{display:block;margin-top:3px;color:var(--muted);line-height:1.4}
