@@ -1648,7 +1648,12 @@
           requested,
           forced: Boolean(requested) && !isKnownDefault,
           candidate: `${domain}.${prefix}_${suffix}`,
-          aliasIds: aliases.map((alias) => `${domain}.${prefix}_${alias}`),
+          // A stale `prefix` in the dashboard (for example after removing an area prefix from the entity IDs in
+          // Home Assistant) still finds the default grid_monitor entities.
+          aliasIds: [...new Set([
+            ...aliases.map((alias) => `${domain}.${prefix}_${alias}`),
+            ...(prefix === 'grid_monitor' ? [] : [suffix, ...aliases].map((name) => `${domain}.grid_monitor_${name}`)),
+          ])],
         };
       }
       cache.plans.set(key, plan);
