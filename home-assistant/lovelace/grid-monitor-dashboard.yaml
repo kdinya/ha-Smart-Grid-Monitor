@@ -161,6 +161,16 @@ views:
             icon: mdi:cash-register
             color: amber
           - type: tile
+            entity: sensor.grid_monitor_meter_value
+            name: Показ лічильника
+            icon: mdi:counter
+            color: blue
+          - type: tile
+            entity: sensor.grid_monitor_meter_correction_percent
+            name: Поправка до PZEM
+            icon: mdi:percent-outline
+            color: cyan
+          - type: tile
             entity: sensor.grid_monitor_current_tariff
             name: Поточний тариф
             icon: mdi:cash-clock

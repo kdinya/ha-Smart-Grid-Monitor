@@ -778,14 +778,66 @@ class PhysicalMeterCardTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.card)
 
-    def test_card_only_sends_the_reading_and_home_assistant_calculates(self):
-        self.assertIn("script.grid_monitor_meter_calibrate", self.card)
-        self.assertIn("script.grid_monitor_meter_reset", self.card)
-        self.assertNotIn("d_pzem", self.card, "the correction factor is calculated in the package, not in the card")
+    def test_card_only_sends_the_reading_and_the_firmware_calculates(self):
+        self.assertIn("esphome.grid_monitor_meter_calibrate", self.card)
+        self.assertIn("esphome.grid_monitor_meter_reset", self.card)
+        self.assertIn("reading: String(value)", self.card)
+        self.assertNotIn("d_pzem", self.card, "the correction factor is calculated in the firmware, not in the card")
+        self.assertNotIn("script.grid_monitor_meter", self.card)
+        self.assertNotIn("input_number.grid_monitor_meter", self.card)
 
-    def test_package_entities_keep_the_fixed_slug(self):
-        self.assertIn("PACKAGE_ENTITY_KEYS", self.card)
-        self.assertIn("meter_status", self.card)
+    def test_meter_entities_follow_the_esphome_prefix(self):
+        self.assertIn("const PACKAGE_ENTITY_KEYS = new Set(['stats_start']);", self.card)
+        for entity in (
+            "sensor.grid_monitor_meter_value", "sensor.grid_monitor_meter_calibration_status",
+            "sensor.grid_monitor_meter_correction_percent", "sensor.grid_monitor_meter_calibration_result",
+            "sensor.grid_monitor_meter_verified_at",
+        ):
+            with self.subTest(entity=entity):
+                self.assertIn(entity, self.card)
+
+    def test_card_shows_firmware_rejections_and_waits_for_a_new_result(self):
+        for marker in ("_waitForMeterResult", "'processing'", "meter_reject_lower", "meter_reject_ratio", "meter_reject_timeout"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.card)
+
+
+class PhysicalMeterFirmwareTests(unittest.TestCase):
+    def setUp(self):
+        self.firmware = (ROOT / "esphome/grid-monitor.yaml").read_text(encoding="utf-8")
+        self.config = yaml.load(self.firmware, Loader=ESPHomeSafeLoader)
+
+    def test_calibration_actions_are_exposed_by_the_device(self):
+        actions = {item["action"]: item for item in self.config["api"]["actions"]}
+        self.assertEqual({"meter_calibrate", "meter_reset"}, set(actions))
+        self.assertEqual({"reading": "string"}, actions["meter_calibrate"]["variables"])
+        self.assertIn("std::strtod", self.firmware)
+        self.assertIn("MIN_WINDOW_KWH = 10.0", self.firmware)
+        self.assertIn("ratio < 0.8 || ratio > 1.25", self.firmware)
+
+    def test_meter_state_is_restored_double_precision(self):
+        globals_by_id = {item["id"]: item for item in self.config["globals"]}
+        for key in ("m_value", "m_ref_real", "m_last_real", "m_window", "m_factor"):
+            with self.subTest(key=key):
+                self.assertEqual("double", globals_by_id[key]["type"])
+                self.assertTrue(globals_by_id[key]["restore_value"])
+
+    def test_meter_advances_by_pzem_increments_not_the_raw_total(self):
+        self.assertIn("id(m_value) += (double) d * id(m_factor);", self.firmware)
+        self.assertIn("id(m_window) += (double) d;", self.firmware)
+
+    def test_meter_entities_exist_and_are_on_the_native_dashboard(self):
+        names = {item.get("name") for section in ("sensor", "text_sensor") for item in self.config[section]}
+        for name in ("Meter Value", "Meter Correction Percent", "Meter Window", "Meter Calibration Status",
+                     "Meter Calibration Result", "Meter Verified At"):
+            with self.subTest(name=name):
+                self.assertIn(name, names)
+        dashboard = (ROOT / "home-assistant/lovelace/grid-monitor-dashboard.yaml").read_text(encoding="utf-8")
+        self.assertIn("sensor.grid_monitor_meter_value", dashboard)
+
+    def test_package_no_longer_defines_meter_helpers(self):
+        package = (ROOT / "home-assistant/packages/grid_monitor.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("meter", package)
 
 
 if __name__ == "__main__":

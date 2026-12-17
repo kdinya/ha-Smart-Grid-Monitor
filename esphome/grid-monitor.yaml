@@ -7,7 +7,7 @@
 esphome:
   name: grid-monitor
   friendly_name: Grid Monitor
-  min_version: 2024.6.0
+  min_version: 2024.8.0
 
 esp32:
   board: esp32-c3-devkitm-1
@@ -33,6 +33,72 @@ api:
     key: !secret api_key
   # Якщо жоден клієнт (HA) не підключений 5 хв, ESP перезавантажується.
   reboot_timeout: 5min
+  # Звірка з реальним лічильником (вкладка «Енергія» → «Лічильник»): картка викликає ці дії ESPHome,
+  # а вся арифметика і збережені значення живуть тут, у прошивці. Пакет Home Assistant для цього не потрібен.
+  actions:
+    - action: meter_calibrate
+      variables:
+        reading: string   # рядок, а не float: показ ~36000 кВт·год у float32 втрачає соті
+      then:
+        - lambda: |-
+            id(meter_result_text).publish_state("processing");
+        - delay: 300ms    # окремий стан "processing", щоб картка побачила кожну нову відповідь
+        - lambda: |-
+            const double MIN_WINDOW_KWH = 10.0;  // мінімум енергії PZEM між звірками, щоб змінити поправку
+            std::string text = reading;
+            for (auto &c : text) if (c == ',') c = '.';
+            char *end = nullptr;
+            const double value = text.empty() ? NAN : std::strtod(text.c_str(), &end);
+            std::string result;
+            if (!std::isfinite(value) || value < 0.0 || value > 9999999.0 || end == nullptr || *end != '\0') {
+              result = "invalid";
+            } else {
+              const bool calibrated = id(m_value) >= 0.0 && id(m_ref_real) >= 0.0;
+              if (calibrated && value < id(m_last_real) - 0.05) {
+                result = "lower";
+              } else {
+                const double d_pzem = calibrated ? id(m_window) : 0.0;
+                const double d_real = calibrated ? value - id(m_ref_real) : 0.0;
+                const bool update = calibrated && d_pzem >= MIN_WINDOW_KWH && d_real > 0.0;
+                const double ratio = update ? d_real / d_pzem : 1.0;
+                if (update && (ratio < 0.8 || ratio > 1.25)) {
+                  result = "ratio";
+                } else {
+                  const double diff = calibrated ? value - id(m_value) : 0.0;
+                  id(m_last_diff) = diff;
+                  id(m_last_diff_pct) = calibrated && d_real > 0.0 ? diff / d_real * 100.0 : 0.0;
+                  id(m_last_window) = d_pzem;
+                  if (!calibrated || update) {
+                    // Нова точка відліку: поправка рахується від неї.
+                    if (update) id(m_factor) = std::round(ratio * 100000.0) / 100000.0;
+                    else id(m_factor) = 1.0;
+                    id(m_ref_real) = value;
+                    id(m_window) = 0.0;
+                  }
+                  // Замало енергії для нової поправки: показ виправляємо, а вікно від старої точки накопичується далі.
+                  id(m_value) = value;
+                  id(m_last_real) = value;
+                  auto t = id(esp_clock).now();
+                  id(m_verified_epoch) = t.is_valid() ? (uint32_t) t.timestamp : 0;
+                  result = !calibrated ? "first" : update ? "updated" : "kept";
+                }
+              }
+            }
+            ESP_LOGI("meter", "Calibration %s: reading=%s", result.c_str(), reading.c_str());
+            id(meter_result_text).publish_state(result);
+        - script.execute: meter_publish
+    - action: meter_reset
+      then:
+        - lambda: |-
+            id(meter_result_text).publish_state("processing");
+        - delay: 300ms
+        - lambda: |-
+            id(m_value) = -1.0; id(m_ref_real) = -1.0; id(m_last_real) = -1.0;
+            id(m_window) = 0.0; id(m_factor) = 1.0;
+            id(m_last_diff) = 0.0; id(m_last_diff_pct) = 0.0; id(m_last_window) = 0.0;
+            id(m_verified_epoch) = 0;
+            id(meter_result_text).publish_state("reset");
+        - script.execute: meter_publish
 
 ota:
   - platform: esphome
@@ -89,6 +155,18 @@ globals:
   - {id: cost_total, type: float, restore_value: yes, initial_value: '0.0'}
   - {id: g_day, type: int, restore_value: yes, initial_value: '-1'}
   - {id: g_month, type: int, restore_value: yes, initial_value: '-1'}
+
+  # Реальний лічильник: показ = останній введений показ + поправка × енергія PZEM після нього.
+  # Рахується приростами PZEM, тому скидання/заміна PZEM чи рестарт ESP показ не ламають. -1 = ще не звірено.
+  - {id: m_value, type: double, restore_value: yes, initial_value: '-1.0'}
+  - {id: m_ref_real, type: double, restore_value: yes, initial_value: '-1.0'}     # точка відліку поправки
+  - {id: m_last_real, type: double, restore_value: yes, initial_value: '-1.0'}    # останній введений показ
+  - {id: m_window, type: double, restore_value: yes, initial_value: '0.0'}        # кВт·год PZEM від точки відліку
+  - {id: m_factor, type: double, restore_value: yes, initial_value: '1.0'}
+  - {id: m_last_diff, type: double, restore_value: yes, initial_value: '0.0'}
+  - {id: m_last_diff_pct, type: double, restore_value: yes, initial_value: '0.0'}
+  - {id: m_last_window, type: double, restore_value: yes, initial_value: '0.0'}
+  - {id: m_verified_epoch, type: uint32_t, restore_value: yes, initial_value: '0'}
   # лічильники подій
   - {id: sag_count, type: int, restore_value: yes, initial_value: '0'}
   - {id: swell_count, type: int, restore_value: yes, initial_value: '0'}
@@ -356,6 +434,10 @@ sensor:
                 id(cost_today) += d * price;
                 id(cost_month) += d * price;
                 id(cost_total) += d * price;
+                if (id(m_value) >= 0.0) {
+                  id(m_value) += (double) d * id(m_factor);
+                  id(m_window) += (double) d;
+                }
               }
               id(e_last) = e;
 
@@ -486,6 +568,72 @@ sensor:
       - sliding_window_moving_average:
           window_size: 30
           send_every: 6
+
+  # ---------- Реальний лічильник (звірка на вкладці «Енергія») ----------
+  - platform: template
+    id: meter_value_sensor
+    name: "Meter Value"
+    unit_of_measurement: kWh
+    device_class: energy
+    state_class: total    # звірка може зсунути показ в обидва боки
+    icon: mdi:counter
+    accuracy_decimals: 3
+    update_interval: 10s
+    lambda: |-
+      return id(m_value) < 0.0 ? NAN : (float) id(m_value);
+    filters:
+      - or:
+          - delta: 0.0009
+          - throttle: 60s
+  - platform: template
+    id: meter_correction_sensor
+    name: "Meter Correction Percent"
+    unit_of_measurement: "%"
+    icon: mdi:percent-outline
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: |-
+      return id(m_value) < 0.0 ? NAN : (float) ((id(m_factor) - 1.0) * 100.0);
+  - platform: template
+    id: meter_window_sensor
+    name: "Meter Window"
+    unit_of_measurement: kWh
+    icon: mdi:counter
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 60s
+    lambda: |-
+      return id(m_value) < 0.0 ? NAN : (float) id(m_window);
+  - platform: template
+    id: meter_diff_sensor
+    name: "Meter Verified Difference"
+    unit_of_measurement: kWh
+    icon: mdi:counter
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 60s
+    lambda: |-
+      return id(m_verified_epoch) == 0 && id(m_value) < 0.0 ? NAN : (float) id(m_last_diff);
+  - platform: template
+    id: meter_diff_pct_sensor
+    name: "Meter Verified Difference Percent"
+    unit_of_measurement: "%"
+    icon: mdi:percent-outline
+    entity_category: diagnostic
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: |-
+      return id(m_verified_epoch) == 0 && id(m_value) < 0.0 ? NAN : (float) id(m_last_diff_pct);
+  - platform: template
+    id: meter_verified_window_sensor
+    name: "Meter Verified Window"
+    unit_of_measurement: kWh
+    icon: mdi:counter
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 60s
+    lambda: |-
+      return id(m_verified_epoch) == 0 && id(m_value) < 0.0 ? NAN : (float) id(m_last_window);
 
   # ---------- Мін/макс за добу ----------
   - platform: template
@@ -767,6 +915,31 @@ text_sensor:
       if (id(v_state) == 1) return {"Sag"};
       if (id(v_state) == 2) return {"Swell"};
       return {"Normal"};
+  - platform: template
+    id: meter_status_text
+    name: "Meter Calibration Status"
+    icon: mdi:counter
+    update_interval: 60s
+    lambda: |-
+      return {id(m_value) >= 0.0 ? "ok" : "not_calibrated"};
+  # Відповідь на останню дію звірки: processing, first, updated, kept, invalid, lower, ratio, reset.
+  - platform: template
+    id: meter_result_text
+    name: "Meter Calibration Result"
+    icon: mdi:counter
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: meter_verified_text
+    name: "Meter Verified At"
+    icon: mdi:calendar-check
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (id(m_verified_epoch) == 0) return {""};
+      char buf[24];
+      ESPTime::from_epoch_utc(id(m_verified_epoch)).strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ");
+      return {std::string(buf)};
   - platform: wifi_info
     ip_address:
       name: "IP Address"
@@ -785,6 +958,20 @@ script:
       - delay: 1s   # globals записуються у буфер на наступному циклі loop
       - lambda: |-
           global_preferences->sync();
+
+  # Одразу надіслати в HA всі значення звірки й записати їх у flash.
+  - id: meter_publish
+    then:
+      - lambda: |-
+          id(meter_value_sensor).update();
+          id(meter_correction_sensor).update();
+          id(meter_window_sensor).update();
+          id(meter_diff_sensor).update();
+          id(meter_diff_pct_sensor).update();
+          id(meter_verified_window_sensor).update();
+          id(meter_status_text).update();
+          id(meter_verified_text).update();
+      - script.execute: flush_outage_counters
 
   - id: reset_daily_stats
     then:
