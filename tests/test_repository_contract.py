@@ -813,7 +813,7 @@ class PhysicalMeterCardTests(unittest.TestCase):
             assert.ok(!html.includes('data-energy-meter-toggle'));
             assert.ok(!html.slice(meter, chart).includes(' hidden'), 'the meter is visible');
             const tiles = html.slice(html.indexOf('meter-tiles'), chart);
-            for (const key of ['voltage', 'current', 'power']) assert.ok(tiles.includes(`data-value-key="${key}"`), key);
+            for (const key of ['voltage', 'current', 'power']) assert.ok(tiles.includes(`data-meter-tile="${key}"`), key);
             assert.ok(!tiles.includes('data-value-key="energy_today"'));
             assert.ok(tiles.includes('Потужність'));
         """)
@@ -852,6 +852,102 @@ class PhysicalMeterCardTests(unittest.TestCase):
                 self.assertIn(marker, self.card)
         case_rule = re.search(r"\.meter-case\{[^}]*\}", self.card).group(0)
         self.assertNotIn("filter", case_rule, "a filter over the animated drums and LED repaints the whole meter every frame")
+
+    def test_meter_keeps_the_last_readings_when_pzem_is_offline(self):
+        import subprocess
+        import textwrap
+        script = textwrap.dedent("""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            let Card;
+            class HTMLElement {}
+            const context = { window: { customCards: [] }, customElements: { define: (name, value) => { if (name === 'grid-monitor-card') Card = value; } },
+              HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
+            vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
+            const make = (states) => {
+              const card = Object.create(Card.prototype);
+              card._config = { prefix: 'grid_monitor', entities: {}, language: 'uk' };
+              card._entityOverrides = {};
+              card._hass = { language: 'uk', services: {}, states };
+              return card;
+            };
+            const online = make({
+              'binary_sensor.grid_monitor_pzem_online': { state: 'on', attributes: {} },
+              'sensor.grid_monitor_voltage': { state: '229.4', attributes: { unit_of_measurement: 'V' } },
+              'sensor.grid_monitor_current': { state: '3.2', attributes: { unit_of_measurement: 'A' } },
+              'sensor.grid_monitor_power': { state: '712', attributes: { unit_of_measurement: 'W' } },
+              'sensor.grid_monitor_meter_value': { state: '36180.4', attributes: {} },
+              'sensor.grid_monitor_meter_calibration_status': { state: 'ok', attributes: {} },
+            });
+            assert.equal(online._meterTileText('voltage', 0), '229 В');
+            assert.equal(online._meterTileText('current', 1), '3,2 А');
+            assert.equal(online._meterTileText('power', 0), '712 Вт');
+            assert.equal(online._meterValue().value, 36180.4);
+            assert.equal(online._meterStale(), false);
+            // Another card on the same page while the ESP and PZEM are unreachable: the last values stay, not zeros.
+            const offline = make({
+              'binary_sensor.grid_monitor_pzem_online': { state: 'unavailable', attributes: {} },
+              'sensor.grid_monitor_voltage': { state: 'unavailable', attributes: {} },
+              'sensor.grid_monitor_current': { state: 'unavailable', attributes: {} },
+              'sensor.grid_monitor_power': { state: 'unavailable', attributes: {} },
+              'sensor.grid_monitor_meter_value': { state: 'unavailable', attributes: {} },
+              'sensor.grid_monitor_meter_calibration_status': { state: 'unavailable', attributes: {} },
+            });
+            assert.equal(offline._meterTileText('voltage', 0), '229 В');
+            assert.equal(offline._meterTileText('current', 1), '3,2 А');
+            assert.equal(offline._meterTileText('power', 0), '712 Вт');
+            assert.equal(offline._meterValue().value, 36180.4, 'the drums stay on the last reading');
+            assert.equal(offline._meterStale(), true);
+            assert.match(offline._meterNoteText(), /останні дані/);
+            assert.ok(offline._energyMeterViewHtml().includes('meter-stale'));
+        """)
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_meter_reads_the_last_values_from_history_after_a_reload(self):
+        import subprocess
+        import textwrap
+        script = textwrap.dedent("""
+            const assert = require('node:assert/strict');
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            let Card;
+            class HTMLElement {}
+            const context = { window: { customCards: [] }, customElements: { define: (name, value) => { if (name === 'grid-monitor-card') Card = value; } },
+              HTMLElement, Date, Intl, console, setTimeout, clearTimeout };
+            vm.runInNewContext(fs.readFileSync('grid-monitor-card.js', 'utf8'), context);
+            const card = Object.create(Card.prototype);
+            card._config = { prefix: 'reloaded_meter', entities: {}, language: 'uk' };
+            card._entityOverrides = {};
+            card.shadowRoot = { querySelector: () => null, querySelectorAll: () => [] };
+            const unavailable = { state: 'unavailable', attributes: {} };
+            card._hass = { language: 'uk', services: {}, states: {
+              'binary_sensor.reloaded_meter_pzem_online': unavailable, 'sensor.reloaded_meter_voltage': unavailable,
+              'sensor.reloaded_meter_current': unavailable, 'sensor.reloaded_meter_power': unavailable,
+              'sensor.reloaded_meter_meter_value': unavailable, 'sensor.reloaded_meter_energy_total': unavailable,
+            },
+              callApi: async () => [
+                [{ entity_id: 'sensor.reloaded_meter_voltage', state: '231.2', last_changed: '2026-12-17T18:00:00Z' }, { state: 'unavailable', last_changed: '2026-12-17T18:05:00Z' }],
+                [{ entity_id: 'sensor.reloaded_meter_meter_value', state: '36181.7', last_changed: '2026-12-17T18:00:00Z' }],
+              ],
+              callWS: async (msg) => ({
+                'sensor.reloaded_meter_current': [{ end: Date.parse('2026-12-17T17:00:00Z'), mean: 4.5 }],
+                'sensor.reloaded_meter_power': [{ end: Date.parse('2026-12-17T17:00:00Z'), mean: 980 }, { end: Date.parse('2026-12-17T18:00:00Z'), mean: null }],
+              }),
+            };
+            assert.equal(card._meterTileText('voltage', 0), '—');
+            (async () => {
+              await card._loadMeterLastFromHistory();
+              assert.equal(card._meterTileText('voltage', 0), '231 В');
+              assert.equal(card._meterTileText('current', 1), '4,5 А');
+              assert.equal(card._meterTileText('power', 0), '980 Вт');
+              assert.equal(card._meterValue().value, 36181.7);
+              assert.equal(card._meterValue().verified, true);
+            })().catch((error) => { console.error(error); process.exit(1); });
+        """)
+        result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_meter_labels_and_set_result(self):
         import subprocess
