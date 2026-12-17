@@ -113,14 +113,15 @@ To delete the card's Recorder history or long-term sensor statistics, use the ma
 
 The **Energy** tab has a third button, **Meter**, next to Energy and Cost. It shows a lit-up meter faceplate (НІК 2102-02 style): the drum register rolls like a mechanical one, the LED blinks at the real 6400 imp/kWh rate (the higher the load, the faster; capped at 8 blinks per second, and at one blink per 20 s for a tiny load), and voltage, current and today's energy are shown below. The model text and serial number can be set with the card options `meter_model` and `meter_serial`.
 
-Press the gear on the meter to enter the real meter's reading. Home Assistant, not the card, stores and calculates the result: the package `home-assistant/packages/grid_monitor.yaml` provides the helpers, the scripts `script.grid_monitor_meter_calibrate` and `script.grid_monitor_meter_reset`, and the sensors `sensor.grid_monitor_meter_reading`, `sensor.grid_monitor_meter_status` and `sensor.grid_monitor_meter_correction`. The raw PZEM sensors are never changed.
+Press the gear on the meter to enter the real meter's reading. The ESP firmware, not the card or Home Assistant, stores and calculates the result, so no Home Assistant package or helper is needed: installing the firmware from `main` (ESPHome Builder → **Install**) and the card from HACS delivers everything. The card calls the ESPHome actions `esphome.grid_monitor_meter_calibrate` (field `reading`, sent as text so a ~36000 kWh reading keeps its decimals) and `esphome.grid_monitor_meter_reset`, and reads `sensor.grid_monitor_meter_value`, `sensor.grid_monitor_meter_calibration_status`, `sensor.grid_monitor_meter_correction_percent`, `sensor.grid_monitor_meter_window` and the diagnostic `sensor.grid_monitor_meter_calibration_result`, `sensor.grid_monitor_meter_verified_at`, `sensor.grid_monitor_meter_verified_difference`, `…_difference_percent` and `…_verified_window`. With a custom ESPHome prefix the same IDs use that prefix. The raw PZEM sensors are never changed.
 
-- The first reading only sets the reference point.
-- Each later reading compares the real energy with the PZEM energy since the previous verification and updates the correction factor when at least 10 kWh were measured in between. A shorter period only moves the reference point.
-- A ratio outside 0.8–1.25 or a reading below the previous one is rejected, so a typo cannot ruin the factor.
-- If the PZEM total is reset, the corrected reading becomes unavailable until the next verification.
+- The meter value is advanced by the PZEM energy increments × the correction factor, so resetting or replacing the PZEM, an ESP restart or a PZEM outage does not break it.
+- The first reading sets the value and the reference point.
+- Each later reading corrects the value immediately. The correction factor changes only when the PZEM has counted at least 10 kWh since the reference point; until then the energy keeps accumulating from the same reference point, so frequent verifications still end up updating the factor.
+- A ratio outside 0.8–1.25 or a reading below the previous one is rejected and the card shows why, so a typo cannot ruin the factor.
+- The values are written to the ESP flash right after each verification.
 
-Without the package the drums show the plain PZEM total and the gear explains that verification is unavailable. New helpers need a Home Assistant restart or helper reload.
+Older card versions used meter helpers from the Home Assistant package. They are no longer used: the meter part was removed from `home-assistant/packages/grid_monitor.yaml`, and the reading needs to be entered once again after updating the firmware.
 
 ## Firmware code in the card
 

@@ -94,19 +94,18 @@
     reset_stats: 'button.grid_monitor_reset_daily_min_max_stats',
     reset_energy: 'button.grid_monitor_reset_pzem_energy', reset_events: 'button.grid_monitor_reset_event_counters', reset_cost: 'button.grid_monitor_reset_cost_counters', restart: 'button.grid_monitor_restart',
     stats_start: 'input_text.grid_monitor_statistics_start',
-    // Entities of the optional Home Assistant package (home-assistant/packages/grid_monitor.yaml), used by the Meter view.
-    meter_reading: 'sensor.grid_monitor_meter_reading', meter_status: 'sensor.grid_monitor_meter_status', meter_correction: 'sensor.grid_monitor_meter_correction',
-    meter_last_error: 'input_number.grid_monitor_meter_last_error', meter_last_error_percent: 'input_number.grid_monitor_meter_last_error_percent',
-    meter_last_window: 'input_number.grid_monitor_meter_last_window', meter_factor_updated: 'input_boolean.grid_monitor_meter_factor_updated',
-    meter_calibrated_at: 'input_datetime.grid_monitor_meter_calibrated_at',
-    meter_calibrate: 'script.grid_monitor_meter_calibrate', meter_reset: 'script.grid_monitor_meter_reset',
+    // Meter view: the firmware stores and calculates the verification; the card only calls its ESPHome actions.
+    meter_reading: 'sensor.grid_monitor_meter_value', meter_status: 'sensor.grid_monitor_meter_calibration_status', meter_correction: 'sensor.grid_monitor_meter_correction_percent',
+    meter_window: 'sensor.grid_monitor_meter_window', meter_result: 'sensor.grid_monitor_meter_calibration_result',
+    meter_last_error: 'sensor.grid_monitor_meter_verified_difference', meter_last_error_percent: 'sensor.grid_monitor_meter_verified_difference_percent',
+    meter_last_window: 'sensor.grid_monitor_meter_verified_window', meter_calibrated_at: 'sensor.grid_monitor_meter_verified_at',
+    meter_calibrate: 'esphome.grid_monitor_meter_calibrate', meter_reset: 'esphome.grid_monitor_meter_reset',
   };
 
   // Package helpers always use the grid_monitor slug, whatever ESPHome prefix the card is configured with.
-  const PACKAGE_ENTITY_KEYS = new Set([
-    'stats_start', 'meter_reading', 'meter_status', 'meter_correction', 'meter_last_error', 'meter_last_error_percent',
-    'meter_last_window', 'meter_factor_updated', 'meter_calibrated_at', 'meter_calibrate', 'meter_reset',
-  ]);
+  const PACKAGE_ENTITY_KEYS = new Set(['stats_start']);
+  // Shortest PZEM energy between verifications that may change the correction; must match MIN_WINDOW_KWH in the firmware.
+  const METER_MIN_WINDOW_KWH = 10;
   // Printed on the meter's faceplate; the LED flashes at this rate per kWh. The visible rate is limited so it stays readable.
   const METER_IMPULSES_PER_KWH = 6400;
   const METER_LED_MAX_HZ = 8;
@@ -176,18 +175,21 @@
       meter_tile_voltage: 'Напруга', meter_tile_current: 'Струм', meter_tile_energy: 'Спожито сьогодні',
       meter_gear: 'Звірити з реальним лічильником', meter_updated: 'Оновлено',
       meter_note_ok: 'Показ звірено {date}. Поправка до PZEM: {corr}.', meter_note_not_calibrated: 'Показ ще не звірено: на барабані показ PZEM. Натисніть шестерню й введіть показ реального лічильника.',
-      meter_note_pzem_reset: 'Лічильник PZEM скинуто: введіть поточний показ реального лічильника через шестерню.', meter_note_waiting: 'Очікуємо дані PZEM…',
-      meter_note_package: 'Не знайдено сутностей пакета Home Assistant (home-assistant/packages/grid_monitor.yaml). На барабані показ PZEM, звірка недоступна.',
-      meter_dialog_title: 'Звірка з реальним лічильником', meter_dialog_hint: 'Введіть показ лічильника в кВт·год так, як на барабані, з десятими. Поправку розрахує Home Assistant.',
+      meter_note_waiting: 'Очікуємо дані PZEM…',
+      meter_note_package: 'Прошивка ESP ще без звірки лічильника: в ESPHome Builder натисніть Install для Grid Monitor. До того на барабані показ PZEM.',
+      meter_dialog_title: 'Звірка з реальним лічильником', meter_dialog_hint: 'Введіть показ лічильника в кВт·год так, як на барабані, з десятими. Поправку розрахує й збереже ESP.',
+      meter_dialog_window: 'Накопичено для поправки', meter_dialog_offline: 'ESP зараз недоступна: звірку можна зберегти, коли вона буде в мережі.',
+      meter_reject_invalid: 'ESP не прийняла показ: це не число.', meter_reject_lower: 'Показ менший, ніж при попередній звірці. Якщо лічильник замінили, спершу скиньте звірку.',
+      meter_reject_ratio: 'Лічильник і PZEM розходяться більше ніж на 20–25%. Перевірте введений показ.', meter_reject_timeout: 'ESP не відповіла. Перевірте, що вона в мережі, і спробуйте ще раз.',
       meter_dialog_input: 'Показ реального лічильника, кВт·год', meter_dialog_estimate: 'Показ картки зараз', meter_dialog_correction: 'Поточна поправка', meter_dialog_last: 'Остання звірка',
       meter_dialog_last_diff: 'Різниця тоді', meter_dialog_never: 'ще не було', meter_dialog_diff: 'Різниця з показом картки',
       meter_dialog_save: 'Зберегти показ', meter_dialog_reset: 'Скинути звірку', meter_dialog_saving: 'Зберігаємо…', meter_dialog_close: 'Закрити',
       meter_reset_title: 'Скинути звірку?', meter_reset_message: 'Поправка повернеться до 1, а показ знову стане показом PZEM, доки ви не введете показ реального лічильника.',
-      meter_invalid: 'Введіть число, наприклад 36180,2.', meter_error: 'Home Assistant не прийняв показ',
+      meter_invalid: 'Введіть число, наприклад 36180,2.', meter_error: 'Не вдалося надіслати показ',
       meter_result_first: 'Точку відліку збережено. Поправка з’явиться після наступної звірки, коли PZEM порахує щонайменше {min} кВт·год.',
       meter_result_updated: 'Готово. Різниця була {diff} кВт·год ({pct}). Нова поправка: {corr}.',
-      meter_result_kept: 'Показ збережено, поправку не змінено: між звірками замало енергії (було {window} кВт·год, потрібно щонайменше {min}). Різниця: {diff} кВт·год ({pct}).',
-      meter_result_saved: 'Показ збережено.',
+      meter_result_kept: 'Показ збережено, поправку не змінено: від точки відліку PZEM порахував {window} з {min} кВт·год, енергія накопичується далі. Різниця: {diff} кВт·год ({pct}).',
+      meter_result_saved: 'Показ збережено.', meter_result_reset: 'Звірку скинуто. На барабані знову показ PZEM.',
       chart_title: 'Детальний графік', energy_chart_title: 'Споживання електроенергії', cost_chart_title: 'Вартість електроенергії', energy_metric_group: 'Показати', energy_metric_energy: 'Енергія', energy_metric_cost: 'Вартість', energy_selected_interval: 'Вибраний інтервал', chart_period: 'Період графіків', since: 'Період', stats_title: 'Статистика', stats_start_label: 'Початок статистики',
       stats_hint: 'Оберіть дату й час: графіки та мінімум/максимум рахуватимуться від цього моменту. Без значення діють добові дані.', stats_shared_hint: 'Для синхронізації між пристроями потрібен helper input_text.grid_monitor_statistics_start.', stats_sync_saved: 'Збережено в Home Assistant; налаштування синхронізується між пристроями.', stats_sync_missing: 'Helper не знайдено: значення діє лише до перезавантаження. Створіть його кнопкою нижче або ввімкніть пакет.',
       stats_create_helper: 'Створити helper', stats_create_helper_confirm: 'Створити input_text.grid_monitor_statistics_start у Home Assistant? Потрібні права адміністратора. Після створення виберіть дату початку й натисніть «Застосувати».', stats_helper_created: 'Helper створено. Тепер виберіть дату початку статистики й натисніть «Застосувати», щоб зберегти її в Home Assistant.', stats_helper_error: 'Не вдалося створити helper. Переконайтеся, що ви ввійшли як адміністратор. Або створіть Text helper вручну в Settings → Devices & services → Helpers.',
@@ -266,18 +268,21 @@
       meter_tile_voltage: 'Voltage', meter_tile_current: 'Current', meter_tile_energy: 'Used today',
       meter_gear: 'Verify against the real meter', meter_updated: 'Updated',
       meter_note_ok: 'Reading verified {date}. Correction to PZEM: {corr}.', meter_note_not_calibrated: 'The reading is not verified yet: the drum shows the PZEM total. Press the gear and enter your real meter reading.',
-      meter_note_pzem_reset: 'The PZEM counter was reset: enter the current real meter reading with the gear.', meter_note_waiting: 'Waiting for PZEM data…',
-      meter_note_package: 'The Home Assistant package entities were not found (home-assistant/packages/grid_monitor.yaml). The drum shows the PZEM total; verification is unavailable.',
-      meter_dialog_title: 'Verify against the real meter', meter_dialog_hint: 'Enter the meter reading in kWh as shown on the drum, with tenths. Home Assistant calculates the correction.',
+      meter_note_waiting: 'Waiting for PZEM data…',
+      meter_note_package: 'The ESP firmware has no meter verification yet: press Install for Grid Monitor in ESPHome Builder. Until then the drum shows the PZEM total.',
+      meter_dialog_title: 'Verify against the real meter', meter_dialog_hint: 'Enter the meter reading in kWh as shown on the drum, with tenths. The ESP calculates and stores the correction.',
+      meter_dialog_window: 'Counted for the correction', meter_dialog_offline: 'The ESP is offline: the verification can be saved once it is back online.',
+      meter_reject_invalid: 'The ESP rejected the reading: it is not a number.', meter_reject_lower: 'The reading is lower than at the previous verification. If the meter was replaced, reset the verification first.',
+      meter_reject_ratio: 'The meter and PZEM differ by more than 20-25%. Check the typed reading.', meter_reject_timeout: 'The ESP did not answer. Make sure it is online and try again.',
       meter_dialog_input: 'Real meter reading, kWh', meter_dialog_estimate: 'Card reading now', meter_dialog_correction: 'Current correction', meter_dialog_last: 'Last verification',
       meter_dialog_last_diff: 'Difference then', meter_dialog_never: 'never', meter_dialog_diff: 'Difference from the card reading',
       meter_dialog_save: 'Save reading', meter_dialog_reset: 'Reset verification', meter_dialog_saving: 'Saving…', meter_dialog_close: 'Close',
       meter_reset_title: 'Reset the verification?', meter_reset_message: 'The correction returns to 1 and the reading shows the PZEM total again until you enter a real meter reading.',
-      meter_invalid: 'Enter a number, for example 36180.2.', meter_error: 'Home Assistant rejected the reading',
+      meter_invalid: 'Enter a number, for example 36180.2.', meter_error: 'Could not send the reading',
       meter_result_first: 'The reference point is saved. A correction appears after the next verification, once PZEM has counted at least {min} kWh.',
       meter_result_updated: 'Done. The difference was {diff} kWh ({pct}). New correction: {corr}.',
-      meter_result_kept: 'Reading saved, correction unchanged: too little energy between verifications ({window} kWh, at least {min} needed). Difference: {diff} kWh ({pct}).',
-      meter_result_saved: 'Reading saved.',
+      meter_result_kept: 'Reading saved, correction unchanged: PZEM has counted {window} of {min} kWh since the reference point and keeps counting. Difference: {diff} kWh ({pct}).',
+      meter_result_saved: 'Reading saved.', meter_result_reset: 'The verification was reset. The drum shows the PZEM total again.',
       chart_title: 'Detailed chart', energy_chart_title: 'Electricity consumption', cost_chart_title: 'Electricity cost', energy_metric_group: 'Show', energy_metric_energy: 'Energy', energy_metric_cost: 'Cost', energy_selected_interval: 'Selected interval', chart_period: 'Chart period', since: 'Period', stats_title: 'Statistics', stats_start_label: 'Statistics start',
       stats_hint: 'Pick a date and time: charts and min/max will be calculated from that moment. Empty means daily values.', stats_shared_hint: 'To sync this setting across devices, the input_text.grid_monitor_statistics_start helper is required.', stats_sync_saved: 'Saved in Home Assistant; this setting syncs across devices.', stats_sync_missing: 'Helper not found: this setting lasts only until reload. Create it with the button below or enable the package.',
       stats_create_helper: 'Create helper', stats_create_helper_confirm: 'Create input_text.grid_monitor_statistics_start in Home Assistant? Administrator permissions are required. After creation, select the statistics start date and press Apply.', stats_helper_created: 'The helper was created. Select a statistics start date and press Apply to save it in Home Assistant.', stats_helper_error: 'Could not create the helper. Make sure you are signed in as a Home Assistant administrator, or create a Text helper manually under Settings → Devices & services → Helpers.',
@@ -5827,7 +5832,10 @@
     // ---------- Meter view (Energy tab) ----------
     // The card only shows the reading and sends the typed value to Home Assistant; the correction is calculated by the package script.
 
-    _meterPackageReady() { return Boolean(this._state('meter_status')); }
+    _meterPackageReady() {
+      const target = this._meterService('meter_calibrate');
+      return Boolean(this._state('meter_status')) && Boolean(target && this._hass?.services?.[target.domain]?.[target.service]);
+    }
 
     // What the drums show: the verified reading while it is valid, otherwise the plain PZEM total.
     _meterValue() {
@@ -6012,10 +6020,10 @@
     }
 
     _meterNoteText() {
-      if (!this._meterPackageReady()) return this._t('meter_note_package');
       const status = this._raw('meter_status');
+      if (status === 'unavailable') return this._t('meter_note_waiting');
+      if (!this._meterPackageReady()) return this._t('meter_note_package');
       if (status === 'not_calibrated') return this._t('meter_note_not_calibrated');
-      if (status === 'pzem_reset') return this._t('meter_note_pzem_reset');
       if (status !== 'ok') return this._t('meter_note_waiting');
       const correction = this._num('meter_correction');
       return this._t('meter_note_ok').replace('{date}', this._meterVerifiedAt() || '—').replace('{corr}', `${this._meterNumber(correction, 2, true)}%`);
@@ -6079,18 +6087,20 @@
         [this._t('meter_dialog_correction'), ok ? `${this._meterNumber(this._num('meter_correction'), 2, true)}%` : '—'],
         [this._t('meter_dialog_last'), verifiedAt || never],
       ];
+      const window = this._num('meter_window');
+      if (ok && window !== null) rows.push([this._t('meter_dialog_window'), `${this._meterNumber(window, 1)} / ${METER_MIN_WINDOW_KWH} ${this._t('meter_unit')}`]);
       if (verifiedAt && lastDiff !== null) rows.push([this._t('meter_dialog_last_diff'), `${this._meterNumber(lastDiff, 2, true)} ${this._t('meter_unit')} (${this._meterNumber(lastPct, 2, true)}%)`]);
       return rows.map(([label, value]) => `<div><dt>${this._escape(label)}</dt><dd>${this._escape(value)}</dd></div>`).join('');
     }
 
-    _meterResultText(before) {
-      const minWindow = Number(this._state('meter_status')?.attributes?.min_window_kwh);
+    _meterResultText(code) {
       const diff = `${this._meterNumber(this._num('meter_last_error'), 2, true)}`;
       const pct = `${this._meterNumber(this._num('meter_last_error_percent'), 2, true)}%`;
       const corr = `${this._meterNumber(this._num('meter_correction'), 2, true)}%`;
-      const min = Number.isFinite(minWindow) ? String(minWindow) : '10';
-      if (before.status !== 'ok') return this._t('meter_result_first').replace('{min}', min);
-      if (this._raw('meter_factor_updated') === 'on') return this._t('meter_result_updated').replace('{diff}', diff).replace('{pct}', pct).replace('{corr}', corr);
+      const min = String(METER_MIN_WINDOW_KWH);
+      if (code === 'first') return this._t('meter_result_first').replace('{min}', min);
+      if (code === 'updated') return this._t('meter_result_updated').replace('{diff}', diff).replace('{pct}', pct).replace('{corr}', corr);
+      if (code !== 'kept') return this._t('meter_result_saved');
       return this._t('meter_result_kept').replace('{window}', this._meterNumber(this._num('meter_last_window'), 1)).replace('{min}', min).replace('{diff}', diff).replace('{pct}', pct);
     }
 
@@ -6099,17 +6109,24 @@
       return domain && service ? { domain, service } : null;
     }
 
-    async _waitForMeterVerification(previousStamp) {
-      for (let attempt = 0; attempt < 25; attempt += 1) {
-        if (this._raw('meter_calibrated_at') !== previousStamp) return true;
-        await new Promise((resolve) => window.setTimeout(resolve, 120));
+    _meterResultStamp() {
+      const state = this._state('meter_result');
+      return state ? `${state.state}|${state.last_changed || state.last_updated || ''}` : '';
+    }
+
+    // The ESP answers with "processing" and then a result code; any new final state after the call is our answer.
+    async _waitForMeterResult(previousStamp) {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const code = this._raw('meter_result');
+        if (this._meterResultStamp() !== previousStamp && code && !['processing', 'unknown', 'unavailable'].includes(code)) return code;
+        await new Promise((resolve) => window.setTimeout(resolve, 150));
       }
-      return false;
+      return null;
     }
 
     _openMeterDialog() {
       if (this._dialogResolver) this._finishDialog(false);
-      const ready = this._meterPackageReady() && Boolean(this._state('meter_calibrate'));
+      const ready = this._meterPackageReady();
       return new Promise((resolve) => {
         this._dialogResolver = resolve;
         this._dialogReturnFocus = this.shadowRoot.activeElement;
@@ -6118,7 +6135,7 @@
         dialog.dataset.dialogRoot = '';
         const ok = this._raw('meter_status') === 'ok';
         const body = ready
-          ? `<p class="meter-dialog-hint">${this._escape(this._t('meter_dialog_hint'))}</p>
+          ? `<p class="meter-dialog-hint">${this._escape(this._t('meter_dialog_hint'))}</p>${this._effectiveEspStatus() === 'off' ? `<p class="meter-dialog-error" role="alert">${this._escape(this._t('meter_dialog_offline'))}</p>` : ''}
             <dl class="meter-dialog-facts">${this._meterDialogFacts()}</dl>
             <label class="meter-dialog-field"><span>${this._escape(this._t('meter_dialog_input'))}</span><input type="text" inputmode="decimal" autocomplete="off" data-meter-input></label>
             <p class="meter-dialog-preview" data-meter-preview role="status" aria-live="polite"></p>
@@ -6166,12 +6183,16 @@
             const confirmed = await this._showDialog({ title: this._t('meter_reset_title'), message: this._t('meter_reset_message'), confirm: true, confirmLabel: this._t('meter_dialog_reset') });
             if (!confirmed) return;
             const target = this._meterService('meter_reset');
+            const stamp = this._meterResultStamp();
             try {
               if (!target) throw new Error('missing');
               await this._hass.callService(target.domain, target.service, {});
             } catch (error) {
               await this._showDialog({ title: this._t('dialog_error_title'), message: `${this._t('meter_error')}: ${error?.message || error}` });
+              return;
             }
+            const code = await this._waitForMeterResult(stamp);
+            if (code !== 'reset') await this._showDialog({ title: this._t('dialog_error_title'), message: this._t('meter_reject_timeout') });
             return;
           }
           if (!save) return;
@@ -6185,23 +6206,29 @@
             return;
           }
           const target = this._meterService('meter_calibrate');
-          const before = { status: this._raw('meter_status'), stamp: this._raw('meter_calibrated_at') };
+          const stamp = this._meterResultStamp();
+          const fail = (message) => {
+            error.textContent = message;
+            error.hidden = false;
+            save.disabled = false;
+            save.textContent = this._t('meter_dialog_save');
+          };
           save.disabled = true;
           save.textContent = this._t('meter_dialog_saving');
           try {
             if (!target) throw new Error('missing');
-            await this._hass.callService(target.domain, target.service, { reading: value });
+            // Sent as text: the firmware parses it as a double, so a ~36000 kWh reading keeps its decimals.
+            await this._hass.callService(target.domain, target.service, { reading: String(value) });
           } catch (failure) {
-            error.textContent = `${this._t('meter_error')}: ${failure?.message || failure}`;
-            error.hidden = false;
-            save.disabled = false;
-            save.textContent = this._t('meter_dialog_save');
+            fail(`${this._t('meter_error')}: ${failure?.message || failure}`);
             return;
           }
-          const seen = await this._waitForMeterVerification(before.stamp);
+          const code = await this._waitForMeterResult(stamp);
+          if (!code) { fail(this._t('meter_reject_timeout')); return; }
+          if (['invalid', 'lower', 'ratio'].includes(code)) { fail(this._t(`meter_reject_${code}`)); return; }
           const bodyElement = dialog.querySelector('[data-meter-dialog-body]');
           if (bodyElement) {
-            bodyElement.innerHTML = `<p class="meter-dialog-result" role="status">${this._escape(seen ? this._meterResultText(before) : this._t('meter_result_saved'))}</p><div class="dialog-actions"><button type="button" class="dialog-button primary" data-dialog-action="close">${this._escape(this._t('meter_dialog_close'))}</button></div>`;
+            bodyElement.innerHTML = `<p class="meter-dialog-result" role="status">${this._escape(this._meterResultText(code))}</p><div class="dialog-actions"><button type="button" class="dialog-button primary" data-dialog-action="close">${this._escape(this._t('meter_dialog_close'))}</button></div>`;
             bodyElement.querySelector('[data-dialog-action]')?.focus();
           }
         });
