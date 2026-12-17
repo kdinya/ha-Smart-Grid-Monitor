@@ -238,6 +238,13 @@ assert.equal(card._entity('voltage'), 'sensor.custom_v');
 card._config = { prefix: 'y' };
 card._entityOverrides = {};
 assert.equal(card._entity('voltage'), 'sensor.y_voltage');
+
+// A sensor that is only `unknown` (for example energy after a reboot) still resolves to the entity that exists,
+// so its unit of measurement and history are read instead of a missing candidate.
+card._config = { prefix: 'kitchen' };
+card._hass = { states: { 'sensor.grid_monitor_energy_total': { state: 'unknown', attributes: { unit_of_measurement: 'kWh' } } } };
+assert.equal(card._entity('energy_total'), 'sensor.grid_monitor_energy_total');
+assert.equal(card._energyHistoryUnitFactor('energy_total'), 1, 'the energy chart keeps working while the total is unknown');
 """)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 

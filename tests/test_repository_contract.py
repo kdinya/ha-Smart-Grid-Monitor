@@ -850,9 +850,14 @@ class PhysicalMeterCardTests(unittest.TestCase):
         for marker in ("_meterHeaderHtml", "Made in Ukraine", "METER_QR_URL = 'https://github.com/kdinya/ha-Smart-Grid-Monitor'", "data-meter-config", "tone-violet"):
             with self.subTest(marker=marker):
                 self.assertIn(marker, self.card)
-        for removed in ("Изготовлено в Украине", "Кіровоградобленерго", "meter_owner", "mtCover"):
+        for removed in ("Изготовлено в Украине", "Кіровоградобленерго", "meter_owner", "mtCover", "meter_serial", "НІК 2102-02", "labels.brand"):
             with self.subTest(removed=removed):
                 self.assertNotIn(removed, self.card)
+        header = self.card[self.card.index("_meterHeaderHtml() {"):self.card.index("_energyMeterViewHtml() {")]
+        self.assertNotIn("<small>${", header, "the meter name is on the faceplate only")
+        drawing = self.card[self.card.index("_meterSvg(positions) {"):self.card.index("_meterHeaderHtml() {")]
+        self.assertRegex(drawing, r'<text x="672" y="540"[^>]*>220 V</text><text x="845" y="540"[^>]*>5\(60\) A</text><text x="1048" y="540"[^>]*>50 Hz</text>')
+        self.assertIn("cols(640, 1780, 100, 128, 10)", drawing, "the ribbed frame runs along the top and bottom too")
         case_rule = re.search(r"\.meter-case\{[^}]*\}", self.card).group(0)
         self.assertNotIn("filter", case_rule, "a filter over the animated drums and LED repaints the whole meter every frame")
 
@@ -972,7 +977,12 @@ class PhysicalMeterCardTests(unittest.TestCase):
             } };
             const labels = card._meterLabels();
             assert.equal(labels.ownerLines, undefined, 'the owner plate is replaced by the repository QR code');
-            assert.equal(labels.model, 'НІК 2102-02');
+            assert.equal(labels.model, 'KDinya Lab');
+            assert.equal(labels.year, '2026');
+            assert.equal(labels.version, '', 'no HACS update entity, no version');
+            card._hass.states['update.smart_grid_monitor_card'] = { state: 'off', attributes: { installed_version: '2026.11.3', release_url: 'https://github.com/kdinya/ha-Smart-Grid-Monitor/releases/tag/2026.11.3' } };
+            card._hass.states['update.other_card'] = { state: 'off', attributes: { installed_version: '9.9.9', release_url: 'https://github.com/someone/other/releases/tag/9.9.9' } };
+            assert.equal(card._meterLabels().version, '2026.11.3', 'the faceplate shows the installed repository version');
             assert.ok(card._meterServiceReady('meter_set'));
             assert.ok(!card._meterServiceReady('meter_calibrate'));
             assert.ok(card._meterResultText('set').includes('+1,25%'), card._meterResultText('set'));
