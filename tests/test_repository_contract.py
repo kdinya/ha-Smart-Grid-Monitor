@@ -195,8 +195,9 @@ class RepositoryContractTests(unittest.TestCase):
             Loader=ESPHomeSafeLoader,
         )
         self.assertIn("input_text.grid_monitor_statistics_start", card)
-        self.assertIn("if (key !== 'stats_start')", card)
-        self.assertIn("key === 'stats_start' ? 'grid_monitor'", card)
+        self.assertIn("!PACKAGE_ENTITY_KEYS.has(key)", card)
+        self.assertRegex(card, r"PACKAGE_ENTITY_KEYS = new Set\(\[\s*'stats_start'")
+        self.assertIn("PACKAGE_ENTITY_KEYS.has(key) ? 'grid_monitor'", card)
         self.assertIn("callService('input_text', 'set_value'", card)
         self.assertNotIn("localStorage?.setItem", card)
         self.assertEqual(card.count("localStorage"), 2)  # read and remove, only for migrating the legacy browser value
@@ -766,6 +767,25 @@ class RecorderLoadAndRestartTests(unittest.TestCase):
         self.assertIn("!id(pzem_seen) && now_ms >= 15000", self.source, "boot without PZEM starts an event after 15 s")
         self.assertIn("start_outage(0, false);", self.source, "a restored event continues without a second count")
         self.assertIn("start_outage(0, true);", self.source)
+
+
+class PhysicalMeterCardTests(unittest.TestCase):
+    def setUp(self):
+        self.card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
+
+    def test_energy_tab_has_a_meter_view_with_a_gear_and_blinking_led(self):
+        for marker in ("data-energy-meter-toggle", "data-energy-meter-view", "data-meter-gear", "@keyframes meterBlink", "METER_IMPULSES_PER_KWH = 6400"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.card)
+
+    def test_card_only_sends_the_reading_and_home_assistant_calculates(self):
+        self.assertIn("script.grid_monitor_meter_calibrate", self.card)
+        self.assertIn("script.grid_monitor_meter_reset", self.card)
+        self.assertNotIn("d_pzem", self.card, "the correction factor is calculated in the package, not in the card")
+
+    def test_package_entities_keep_the_fixed_slug(self):
+        self.assertIn("PACKAGE_ENTITY_KEYS", self.card)
+        self.assertIn("meter_status", self.card)
 
 
 if __name__ == "__main__":

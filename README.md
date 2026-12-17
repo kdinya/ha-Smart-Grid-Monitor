@@ -109,6 +109,19 @@ In the card's **Settings** tab, the **Statistics** section lets you pick a date 
 
 To delete the card's Recorder history or long-term sensor statistics, use the matching confirmation button in **Settings → Actions**. These buttons use the same layout and styling as the other action buttons, and target only entities referenced by this card; they do not clear the entire Recorder database.
 
+## Physical meter
+
+The **Energy** tab has a third button, **Meter**, next to Energy and Cost. It shows a lit-up meter faceplate (НІК 2102-02 style): the drum register rolls like a mechanical one, the LED blinks at the real 6400 imp/kWh rate (the higher the load, the faster; capped at 8 blinks per second, and at one blink per 20 s for a tiny load), and voltage, current and today's energy are shown below. The model text and serial number can be set with the card options `meter_model` and `meter_serial`.
+
+Press the gear on the meter to enter the real meter's reading. Home Assistant, not the card, stores and calculates the result: the package `home-assistant/packages/grid_monitor.yaml` provides the helpers, the scripts `script.grid_monitor_meter_calibrate` and `script.grid_monitor_meter_reset`, and the sensors `sensor.grid_monitor_meter_reading`, `sensor.grid_monitor_meter_status` and `sensor.grid_monitor_meter_correction`. The raw PZEM sensors are never changed.
+
+- The first reading only sets the reference point.
+- Each later reading compares the real energy with the PZEM energy since the previous verification and updates the correction factor when at least 10 kWh were measured in between. A shorter period only moves the reference point.
+- A ratio outside 0.8–1.25 or a reading below the previous one is rejected, so a typo cannot ruin the factor.
+- If the PZEM total is reset, the corrected reading becomes unavailable until the next verification.
+
+Without the package the drums show the plain PZEM total and the gear explains that verification is unavailable. New helpers need a Home Assistant restart or helper reload.
+
 ## Firmware code in the card
 
 At the bottom of the **Settings** tab, the **ESP firmware** section is collapsed by default. Opening it shows a warning, then downloads the current `esphome/grid-monitor.yaml` from the `main` branch on GitHub into a read-only field with **Select all**, **Copy** and **Refresh from GitHub** buttons, so you can paste it into ESPHome without opening GitHub. It needs internet access from the device that shows the card. The code may differ from the firmware currently running on your ESP.
