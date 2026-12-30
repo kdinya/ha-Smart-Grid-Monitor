@@ -482,6 +482,7 @@ class RepositoryContractTests(unittest.TestCase):
         )
         pzem = next(sensor for sensor in firmware["sensor"] if sensor.get("platform") == "pzemac")
         self.assertEqual(pzem["update_interval"], "250ms")
+        self.assertEqual(firmware["modbus"]["turnaround_time"], "50ms")
         limits = {
             "voltage": "300.0f",
             "current": "100.0f",
