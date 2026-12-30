@@ -220,6 +220,14 @@ globals:
   - {id: outage_start_epoch, type: uint32_t, restore_value: yes, initial_value: '0'}
   - {id: outage_elapsed_s, type: uint32_t, restore_value: no, initial_value: '0'}
   - {id: outage_close_ms, type: uint32_t, restore_value: no, initial_value: '0'}
+  # Замір частоти оновлення PZEM: відповіді й нові показання за поточну хвилину
+  - {id: probe_responses, type: uint32_t, restore_value: no, initial_value: '0'}
+  - {id: probe_changes, type: uint32_t, restore_value: no, initial_value: '0'}
+  - {id: probe_last_change_ms, type: uint32_t, restore_value: no, initial_value: '0'}
+  - {id: probe_min_gap_ms, type: uint32_t, restore_value: no, initial_value: '4294967295'}
+  - {id: probe_prev_v, type: float, restore_value: no, initial_value: 'NAN'}
+  - {id: probe_prev_i, type: float, restore_value: no, initial_value: 'NAN'}
+  - {id: probe_prev_p, type: float, restore_value: no, initial_value: 'NAN'}
 
 # ------------------------------------------------------------
 #  Налаштування з HA (змінюються з інтерфейсу, зберігаються)
@@ -305,7 +313,9 @@ sensor:
     id: pzem0
     modbus_id: modbus1
     address: 1
-    update_interval: 1s
+    # Опитування 4 рази на секунду, щоб заміряти, як часто PZEM сам оновлює виміри (див. «PZEM New Readings Per Minute»).
+    # Значення для Home Assistant і далі проходять фільтри delta нижче, тож однакові відповіді в HA не потрапляють.
+    update_interval: 250ms
     voltage:
       id: grid_voltage
       name: "Voltage Raw"
@@ -381,6 +391,23 @@ sensor:
               if (id(g_p_min) <= 0.0f || id(g_p_min) > 30000.0f) id(g_p_min) = 1e9f;
               if (x > 0.0f && x < id(g_p_min)) id(g_p_min) = x;
               if (x > id(g_p_max)) id(g_p_max) = x;
+              // Замір частоти оновлення: напруга й струм цієї ж відповіді вже опубліковані перед потужністю.
+              // Нове показання — коли змінилося хоча б одне з V, I, P; однакова відповідь означає, що PZEM ще не оновив виміри.
+              const uint32_t now_ms = millis();
+              const float pv = id(grid_voltage).state;
+              const float pc = id(grid_current).state;
+              id(probe_responses) += 1;
+              if (pv != id(probe_prev_v) || pc != id(probe_prev_i) || x != id(probe_prev_p)) {
+                if (id(probe_last_change_ms) != 0) {
+                  const uint32_t gap = now_ms - id(probe_last_change_ms);
+                  if (gap < id(probe_min_gap_ms)) id(probe_min_gap_ms) = gap;
+                }
+                id(probe_last_change_ms) = now_ms;
+                id(probe_changes) += 1;
+                id(probe_prev_v) = pv;
+                id(probe_prev_i) = pc;
+                id(probe_prev_p) = x;
+              }
     frequency:
       id: grid_freq
       name: "Frequency Raw"
@@ -895,6 +922,31 @@ sensor:
   - platform: internal_temperature
     name: "ESP Temperature"
     entity_category: diagnostic
+  # Замір частоти оновлення PZEM за останню хвилину; публікується блоком interval раз на 60 с.
+  - platform: template
+    id: probe_responses_sensor
+    name: "PZEM Responses Per Minute"
+    unit_of_measurement: "/min"
+    icon: mdi:swap-horizontal
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: probe_changes_sensor
+    name: "PZEM New Readings Per Minute"
+    unit_of_measurement: "/min"
+    icon: mdi:refresh
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: probe_min_gap_sensor
+    name: "PZEM Shortest Reading Interval"
+    unit_of_measurement: ms
+    icon: mdi:timer-outline
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: never
 
 binary_sensor:
   - platform: status
@@ -1064,6 +1116,17 @@ button:
 #  Це НЕ підтверджує роботу інвертора: для цього потрібен незалежний сигнал АВР/інвертора.
 # ------------------------------------------------------------
 interval:
+  # Підсумок заміру частоти оновлення PZEM за хвилину; лічильники обнуляються після публікації.
+  - interval: 60s
+    then:
+      - lambda: |-
+          const uint32_t gap = id(probe_min_gap_ms);
+          id(probe_responses_sensor).publish_state((float) id(probe_responses));
+          id(probe_changes_sensor).publish_state((float) id(probe_changes));
+          id(probe_min_gap_sensor).publish_state(gap == 4294967295UL ? NAN : (float) gap);
+          id(probe_responses) = 0;
+          id(probe_changes) = 0;
+          id(probe_min_gap_ms) = 4294967295UL;
   - interval: 2s
     then:
       - lambda: |-

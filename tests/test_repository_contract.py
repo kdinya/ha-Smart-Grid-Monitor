@@ -481,7 +481,7 @@ class RepositoryContractTests(unittest.TestCase):
             Loader=ESPHomeSafeLoader,
         )
         pzem = next(sensor for sensor in firmware["sensor"] if sensor.get("platform") == "pzemac")
-        self.assertEqual(pzem["update_interval"], "1s")
+        self.assertEqual(pzem["update_interval"], "250ms")
         limits = {
             "voltage": "300.0f",
             "current": "100.0f",
@@ -1068,6 +1068,26 @@ class PhysicalMeterFirmwareTests(unittest.TestCase):
     def test_meter_advances_by_pzem_increments_not_the_raw_total(self):
         self.assertIn("id(m_value) += (double) d * id(m_factor);", self.firmware)
         self.assertIn("id(m_window) += (double) d;", self.firmware)
+
+    def test_pzem_refresh_rate_probe_is_published_and_shown(self):
+        sensors = {item.get("name"): item for item in self.config["sensor"]}
+        for name, entity, key in (
+            ("PZEM Responses Per Minute", "sensor.grid_monitor_pzem_responses_per_minute", "pzem_responses"),
+            ("PZEM New Readings Per Minute", "sensor.grid_monitor_pzem_new_readings_per_minute", "pzem_readings"),
+            ("PZEM Shortest Reading Interval", "sensor.grid_monitor_pzem_shortest_reading_interval", "pzem_min_interval"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(sensors[name]["entity_category"], "diagnostic")
+                self.assertEqual(sensors[name]["update_interval"], "never")
+                self.assertNotIn("state_class", sensors[name])
+                dashboard = (ROOT / "home-assistant/lovelace/grid-monitor-dashboard.yaml").read_text(encoding="utf-8")
+                self.assertIn(entity, dashboard)
+                card = (ROOT / "grid-monitor-card.js").read_text(encoding="utf-8")
+                self.assertIn(f"{key}: '{entity}'", card)
+                self.assertIn(f"this._detail('{key}'", card)
+        firmware = (ROOT / "esphome/grid-monitor.yaml").read_text(encoding="utf-8")
+        self.assertIn("id(probe_responses_sensor).publish_state", firmware)
+        self.assertIn("id(probe_changes) = 0;", firmware)
 
     def test_meter_entities_exist_and_are_on_the_native_dashboard(self):
         names = {item.get("name") for section in ("sensor", "text_sensor") for item in self.config[section]}

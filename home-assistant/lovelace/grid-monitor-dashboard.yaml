@@ -290,6 +290,12 @@ views:
             name: IP-адреса
           - entity: sensor.grid_monitor_connected_ssid
             name: SSID
+          - entity: sensor.grid_monitor_pzem_responses_per_minute
+            name: Відповідей PZEM за хвилину
+          - entity: sensor.grid_monitor_pzem_new_readings_per_minute
+            name: Нових показань PZEM за хвилину
+          - entity: sensor.grid_monitor_pzem_shortest_reading_interval
+            name: Найкоротший інтервал показань PZEM
 
       - type: grid
         columns: 2

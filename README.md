@@ -124,6 +124,10 @@ Press the gear on the meter to enter the real meter's reading. The ESP firmware,
 
 Older card versions used meter helpers from the Home Assistant package. They are no longer used: the meter part was removed from `home-assistant/packages/grid_monitor.yaml`, and the reading needs to be entered once again after updating the firmware.
 
+## PZEM refresh-rate probe
+
+The firmware polls the PZEM four times per second (`update_interval: 250ms`) and, once a minute, publishes three diagnostic sensors: `sensor.grid_monitor_pzem_responses_per_minute` (answered polls), `sensor.grid_monitor_pzem_new_readings_per_minute` (answers in which voltage, current or power differ from the previous answer) and `sensor.grid_monitor_pzem_shortest_reading_interval` (shortest time between two new readings, in ms). About 240 responses with about 60 new readings mean the PZEM refreshes its measurements once per second, so faster polling cannot reveal shorter spikes; noticeably more new readings mean it refreshes faster. Values for Home Assistant still pass the same `delta` filters, so repeated identical answers are not recorded. With a perfectly steady load some refreshes look identical, so read the probe while a normal load is running.
+
 ## Firmware code in the card
 
 At the bottom of the **Settings** tab, the **ESP firmware** section is collapsed by default. Opening it shows a warning, then downloads the current `esphome/grid-monitor.yaml` from the `main` branch on GitHub into a read-only field with **Select all**, **Copy** and **Refresh from GitHub** buttons, so you can paste it into ESPHome without opening GitHub. It needs internet access from the device that shows the card. The code may differ from the firmware currently running on your ESP.
